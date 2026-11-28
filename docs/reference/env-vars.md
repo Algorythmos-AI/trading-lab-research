@@ -122,4 +122,6 @@ reads through a variable (for example a key pair chosen per desk) are listed her
 | `DASHBOARD_FIXTURE` | The dashboard: `1` renders synthetic fixtures (staging, tests) | Vercel (staging); CI |
 | `BUILD_SHA` | The dashboard's health and engineering pages | Build |
 | `VERCEL_ENV`, `VERCEL_GIT_COMMIT_SHA`, `VERCEL_DEPLOYMENT_ID`, `NODE_ENV` | The dashboard | Set by Vercel / Node |
+| `NEXT_RUNTIME` | The dashboard's `src/instrumentation.ts`: records server errors in the Node runtime only | Set by Next.js |
+| `E2E_SERVER_ERRORS` | The dashboard's `src/instrumentation.ts`: under the browser tests (fixture mode only), the file each server error is written to, checked after the run by `test/e2e/global-teardown.ts` | `dashboard/playwright.config.ts` (web server env) |
 | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `STAGING_ENABLED` | `.github/workflows/dashboard.yml` | GitHub (`VERCEL_TOKEN` a secret, the rest variables) |
