@@ -14,7 +14,9 @@ import { list, type Snapshot } from "./types";
  * - Gap Hunter's file and latch from the newer of the snapshot's block and its per-minute live document, exactly as
  *   the Gap Hunter page reads them (`pickSource`, late by that copy's own rhythm, `freshnessOf`);
  * - the options clone's latch from its document, which the runner sends on every event, a latch included, so an old
- *   document on a quiet afternoon is normal: its age is shown, and only a document from an earlier session is named.
+ *   document on a quiet afternoon is normal: its age is shown. A document from an earlier session says nothing about
+ *   today: with no latch it reads "Not sent today" and its source is late, so the panel never says "All clear" on it;
+ *   a latch it carries stays red (a week or drawdown limit outlives its day).
  * A late source says so on its tiles instead of passing an old "off" for a current one.
  */
 export type SwitchKind = "kill" | "latch";
@@ -109,20 +111,32 @@ export function safetyView(
   const g = readLive(gSrc.raw);
   tiles.push(killTile("kill-s", "Gap Hunter KILL file", g?.kill ?? null, null, "gap"));
 
+  // The root file is the master switch: every desk reads it, Gap Hunter and the options clone included.
   const rootOn = bool(s?.kill?.on);
   const since = rootOn === true ? (s?.kill?.since ?? null) : null;
-  tiles.push(killTile("kill-root", "Root KILL file", rootOn, since ? `On since ${nyDate(Date.parse(since))}; exits still managed.` : null, "snapshot"));
+  tiles.push(
+    killTile(
+      "kill-root",
+      "Root KILL file (every desk)",
+      rootOn,
+      rootOn === true ? `${since ? `On since ${nyDate(Date.parse(since))}. ` : ""}No desk opens new entries; exits still managed.` : null,
+      "snapshot",
+    ),
+  );
+  if (rootOn === true && tiles[0]!.on === false) tiles[0] = { ...tiles[0]!, detail: "Its own file is off, but the root file stops it too." };
 
   const xLatched = g?.xLatched ?? [];
   const gOn = g === null ? null : g.latched === true || xLatched.length > 0 ? true : g.latched === false ? false : null;
   tiles.push(latchTile("latch-s", "Gap Hunter latch", gOn, gOn && xLatched.length ? `Safety stops: ${xLatched.join(", ")}` : null, "gap"));
 
   const cl = clone ? (clone.latch ?? null) : undefined;
-  const cOn = cl === undefined ? null : cl !== null;
-  // A document from an earlier session says so: its day latch no longer applies, and today's may differ.
+  // A document from an earlier session says nothing about today: its "no latch" is not today's, so it reads unknown;
+  // a latch it carries stays on (a week or drawdown limit outlives its day).
   const earlier = clone && typeof clone.session === "string" && clone.session < nyDate(nowMs) ? clone.session : null;
+  const cOn = cl === undefined ? null : cl !== null ? true : earlier ? null : false;
   const cWhy = [cl ? (LATCH_WORDS[cl] ?? cl) : null, earlier ? `From the ${earlier} session` : null].filter(Boolean).join(" · ");
-  tiles.push(latchTile("latch-clone", "Options clone latch", cOn, cWhy || null, "clone"));
+  const cloneTile = latchTile("latch-clone", "Options clone latch", cOn, cWhy || null, "clone");
+  tiles.push(cOn === null && earlier ? { ...cloneTile, word: "Not sent today" } : cloneTile);
 
   const sf = freshness(s?.as_of ?? null, list(s?.expected_windows), nowMs);
   const gf = freshnessOf(gSrc, new Date(nowMs));
@@ -140,7 +154,8 @@ export function safetyView(
       label: earlier ? `Options clone (${earlier} session)` : "Options clone",
       asOf: clone?.as_of ?? null,
       ageMin: ageOf(clone?.as_of, nowMs),
-      stale: false,
+      // Sent on every event, so its age alone is no fault; a document from an earlier session is.
+      stale: earlier !== null,
     },
   ];
 

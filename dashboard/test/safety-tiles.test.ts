@@ -27,7 +27,7 @@ describe("safetyView", () => {
     const v = safetyView(snap({ gap_hunter: gap() }), clone({ latch: null }), NOW);
     expect(v.tiles.map((t) => [t.key, t.label, t.word, t.tone])).toEqual([
       ["kill-s", "Gap Hunter KILL file", "Off", "good"],
-      ["kill-root", "Root KILL file", "Off", "good"],
+      ["kill-root", "Root KILL file (every desk)", "Off", "good"],
       ["latch-s", "Gap Hunter latch", "Clear", "good"],
       ["latch-clone", "Options clone latch", "Clear", "good"],
     ]);
@@ -56,7 +56,7 @@ describe("safetyView", () => {
     const t = byKey(v);
     expect(t["kill-root"]).toMatchObject({ on: true, word: "On", tone: "bad" });
     // The day is New York's: 03:00 UTC on the 12th is still the 11th there.
-    expect(t["kill-root"]!.detail).toBe("On since 2026-10-11; exits still managed.");
+    expect(t["kill-root"]!.detail).toBe("On since 2026-10-11. No desk opens new entries; exits still managed.");
     expect(t["kill-s"]).toMatchObject({ on: true, tone: "bad" });
     // A safety stop latches it even when the block's own flag is false; only X codes are named.
     expect(t["latch-s"]).toMatchObject({ on: true, word: "Latched", detail: "Safety stops: X3" });
@@ -92,11 +92,27 @@ describe("safetyView", () => {
     expect(v.sources[2]).toMatchObject({ stale: false, ageMin: 121 });
   });
 
-  it("names the session of a clone document from an earlier day", () => {
+  it("keeps a latch from an earlier session red and names that session", () => {
     const v = safetyView(null, clone({ latch: "week", session: "2026-10-09" }), NOW);
     expect(byKey(v)["latch-clone"]).toMatchObject({ on: true, detail: "Week loss limit · From the 2026-10-09 session" });
-    expect(v.sources[2]!.label).toBe("Options clone (2026-10-09 session)");
+    expect(v.sources[2]).toMatchObject({ label: "Options clone (2026-10-09 session)", stale: true });
     expect(byKey(safetyView(null, clone({ latch: null }), NOW))["latch-clone"]!.detail).toBeNull();
+  });
+
+  it("never reads Clear or All clear from an earlier session's document with no latch, final or not", () => {
+    for (const final of [true, false]) {
+      const v = safetyView(snap({ gap_hunter: gap() }), clone({ latch: null, session: "2026-10-09", final }), NOW);
+      expect(byKey(v)["latch-clone"]).toMatchObject({ on: null, word: "Not sent today", tone: "neutral", detail: "From the 2026-10-09 session" });
+      expect(v.sources[2]).toMatchObject({ stale: true });
+      expect(v.overall).not.toBe("clear");
+      expect(v.overall).toBe("unknown");
+    }
+  });
+
+  it("says the root file stops Gap Hunter even with its own file off", () => {
+    const v = safetyView(snap({ kill: { on: true, since: null, reason: null }, gap_hunter: gap() }), clone({ latch: null }), NOW);
+    expect(byKey(v)["kill-s"]).toMatchObject({ on: false, word: "Off", detail: "Its own file is off, but the root file stops it too." });
+    expect(byKey(v)["kill-root"]!.detail).toBe("No desk opens new entries; exits still managed.");
   });
 
   it("dates by New York", () => {
