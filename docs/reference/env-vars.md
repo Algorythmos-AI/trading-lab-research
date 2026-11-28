@@ -25,7 +25,7 @@ reads through a variable (for example a key pair chosen per desk) are listed her
 | Name | Read by | Set in |
 |---|---|---|
 | `MODE` | `src/wt/core/safety.py`, the runners, `brokers/alpaca_read.py` | Unit (`wt.ops.jobs` sets it per job: `paper` for `paper-s` and `paper-o`, `backtest` otherwise) |
-| `LIVE_TRADING_ENABLED` | `src/wt/core/safety.py` (must not be true) | The owner alone. Never set on the host |
+| `LIVE_TRADING_ENABLED` | `src/wt/core/safety.py` (must be unset, empty, or `0`/`false`/`no`/`off`, any case; any other value refuses) | The owner alone. Never set on the host |
 | `APCA_API_BASE_URL` | `src/wt/core/safety.py` (must be the paper endpoint if set) | Normally unset |
 | `APCA_API_KEY_ID`, `APCA_API_SECRET_KEY` | Market-data jobs and tools (`brokers/alpaca_read.py`, `options/live.py`, `options/pipeline_check.py`, …): the "Robot B stocks" account, market data only | Host secrets, required; Mac |
 | `APCA_CLONE_KEY_ID`, `APCA_CLONE_SECRET_KEY` | The options clone (`brokers/alpaca_options_paper.py`, `options/paper_site.py`), and the rollback's account check (`ops/deploy.py`); the lab's key prefix | Host secrets |
@@ -83,7 +83,7 @@ reads through a variable (for example a key pair chosen per desk) are listed her
 |---|---|---|
 | `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | The dashboard's quotes and feed checks (`lib/quote.ts`, …); `ops/keys_check.py` | Vercel |
 | `ALPACA_DATA_URL` | The dashboard's data reads | Vercel |
-| `ALPACA_FEED`, `ALPACA_OPTION_FEED` | The dashboard's board (`lib/alpaca-feed.ts`): stock feed `iex` or `sip`, option feed. Only the owner changes them ([board-feed.md](../runbooks/board-feed.md)) | Vercel |
+| `ALPACA_FEED`, `ALPACA_OPTION_FEED` | The dashboard's board (`lib/alpaca-feed.ts`): stock feed `sip` (the default; `iex` is paused by DEC-0064), option feed. Only the owner changes them ([board-feed.md](../runbooks/board-feed.md)) | Vercel |
 | `FRED_API_KEY`, `WT_CONTACT_EMAIL` | `ops/econ_calendar.py`; the dashboard's calendar | Host secrets; Vercel |
 | `NEWS_ARCHIVE_TOKEN` | `scripts/news_archive.py` (`data/news_archive.py`): clones and pushes the private news archive | Host secrets |
 | `FEED_WATCH_ALERTS` | The dashboard's feed watch (`lib/feed-watch-run.ts`) | Vercel |
@@ -122,4 +122,6 @@ reads through a variable (for example a key pair chosen per desk) are listed her
 | `DASHBOARD_FIXTURE` | The dashboard: `1` renders synthetic fixtures (staging, tests) | Vercel (staging); CI |
 | `BUILD_SHA` | The dashboard's health and engineering pages | Build |
 | `VERCEL_ENV`, `VERCEL_GIT_COMMIT_SHA`, `VERCEL_DEPLOYMENT_ID`, `NODE_ENV` | The dashboard | Set by Vercel / Node |
+| `NEXT_RUNTIME` | The dashboard's `src/instrumentation.ts`: records server errors in the Node runtime only | Set by Next.js |
+| `E2E_SERVER_ERRORS` | The dashboard's `src/instrumentation.ts`: under the browser tests (fixture mode only), the file each server error is written to, checked after the run by `test/e2e/global-teardown.ts` | `dashboard/playwright.config.ts` (web server env) |
 | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `STAGING_ENABLED` | `.github/workflows/dashboard.yml` | GitHub (`VERCEL_TOKEN` a secret, the rest variables) |

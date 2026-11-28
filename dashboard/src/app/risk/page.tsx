@@ -40,7 +40,7 @@ export default async function RiskPage() {
         </>
       ) : (
         <PaneBoundary name="Your account">
-          <AccountSection doc={journal.doc} now={now} />
+          <AccountSection doc={journal.doc} now={now} skipped={journal.skipped ?? 0} />
         </PaneBoundary>
       )}
       {result.status !== "ok" ? (
@@ -54,8 +54,9 @@ export default async function RiskPage() {
   );
 }
 
-function AccountSection({ doc, now }: { doc: JournalDoc; now: Date }) {
-  const r = accountRisk(doc, now);
+function AccountSection({ doc, now, skipped }: { doc: JournalDoc; now: Date; skipped: number }) {
+  // Rows left out when the journal was read withhold today's judgment (unreadCheck).
+  const r = accountRisk(doc, now, skipped);
   const money = doc.money ? moneyView(doc.money, doc.trades.reduce((sum, t) => sum + t.pnl, 0)) : null;
   return (
     <>
@@ -114,7 +115,7 @@ function KillPanel({ s }: { s: Snapshot }) {
     <Panel
       title="Kill switches"
       icon={Power}
-      means="Each desk has its own kill file, and no single file stops every desk. Gap Hunter reads only its own; the options clone reads the root file and its own, which this site is not sent (make status on the host shows every file). A desk whose file is on opens no new trades but keeps managing open ones. They are switched on the host, never from this page."
+      means="The root kill file is the master switch: every desk reads it. Each desk also has its own file, which stops that desk alone. The options clone's own file is not sent to this site (make status on the host shows every file). A desk whose file is on opens no new trades but keeps managing open ones. They are switched on the host, never from this page."
       action={
         on === true ? (
           <StatusBadge tone="warn">On</StatusBadge>

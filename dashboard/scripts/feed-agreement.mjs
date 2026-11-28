@@ -10,6 +10,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runnerImport } from "vite";
 
+// DEC-0064 point 10: IEX is paused, so the comparison asks nothing. A session run and a recheck fetch both feeds and
+// are refused here, whoever calls them (make or node directly); --summary and --save-edition read no IEX and still run.
+const argv = process.argv.slice(2);
+if (!argv.includes("--summary") && !argv.includes("--save-edition")) {
+  console.error("paused: IEX is paused (DEC-0064 point 10), so the feed agreement asks nothing. See docs/runbooks/feed-agreement.md.");
+  process.exit(3);
+}
+
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { module } = await runnerImport(join(root, "src/lib/feed-agreement-run.ts"), {
   configFile: false,
@@ -23,4 +31,4 @@ const { module } = await runnerImport(join(root, "src/lib/feed-agreement-run.ts"
     },
   },
 });
-process.exitCode = await module.main(process.argv.slice(2), module.nodeDeps(join(root, "..", "var", "feed-agreement")));
+process.exitCode = await module.main(argv, module.nodeDeps(join(root, "..", "var", "feed-agreement")));

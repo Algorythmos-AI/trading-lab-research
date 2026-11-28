@@ -17,6 +17,7 @@ import { hourBands, keptStreak, keptVsBroken, nextOpen, periodTotals, quickVsSlo
 import type { RadarEdition } from "@/lib/radar.types";
 import { robotLines } from "@/lib/programme";
 import { scan } from "@/lib/today";
+import { unreadCheck } from "@/lib/account-risk";
 import { DAY_LOSS_LIMIT, MAX_TRADES_PER_DAY, TIME_STOP_MINUTES, dayCheck, meterToneFor } from "@/lib/trade-rules";
 import type { Snapshot } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -67,9 +68,10 @@ const RULE_CHIP = {
 };
 
 /** The account at a glance: what it is worth, the latest day, and how much of today's room is left. */
-export function AccountHero({ doc, now }: { doc: JournalDoc; now: Date }) {
+export function AccountHero({ doc, now, skipped = 0 }: { doc: JournalDoc; now: Date; skipped?: number }) {
   const view = sessionView(doc, now);
-  const check = dayCheck(view, { asOf: doc.as_of, now });
+  // Rows left out when the journal was read withhold today's judgment, as on Today and Risk (unreadCheck).
+  const check = unreadCheck(dayCheck(view, { asOf: doc.as_of, now }), skipped);
   const market = marketState(now);
   const next = nextOpen(now);
   const money = doc.money ? moneyView(doc.money, summarize(doc.trades).net) : null;
