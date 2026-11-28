@@ -39,10 +39,10 @@ export function AuditPanel({ s }: { s: Snapshot }) {
         <Empty title="Nothing recorded yet" />
       ) : (
         <div className="grid gap-2">
-          <AuditTable rows={recent} />
+          <AuditTable rows={recent} label={older.length > 0 ? `Audit log, latest ${recent.length} rows` : "Audit log"} />
           {older.length > 0 ? (
             <DataDetails summary={`Show ${older.length} older row${older.length === 1 ? "" : "s"}`}>
-              <AuditTable rows={older} />
+              <AuditTable rows={older} label={`Audit log, ${older.length} older row${older.length === 1 ? "" : "s"}`} />
             </DataDetails>
           ) : null}
         </div>
@@ -54,9 +54,10 @@ export function AuditPanel({ s }: { s: Snapshot }) {
 const AUDIT_RECENT = 15;
 const AUDIT_MAX = 80;
 
-function AuditTable({ rows }: { rows: AuditRow[] }) {
+/** One page of the audit; `label` names its scrolling region, distinct for the latest rows and the older ones. */
+function AuditTable({ rows, label }: { rows: AuditRow[]; label: string }) {
   return (
-    <Table label="Audit log">
+    <Table label={label}>
       <TableHeader>
         <TableRow>
           <TableHead>When (Sydney)</TableHead>
