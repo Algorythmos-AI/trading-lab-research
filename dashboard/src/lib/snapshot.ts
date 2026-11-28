@@ -574,6 +574,12 @@ export const loadJournal = cache(async (): Promise<JournalResult> => {
       logEvent("snapshot.read", { outcome: "not-an-object", desk: "journal" });
       return { status: "error" };
     }
+    // A trades field that is not a list is an unread journal, never an empty history: no page may read "OK to
+    // trade" from it.
+    if (!Array.isArray((parsed as { trades?: unknown }).trades)) {
+      logEvent("snapshot.read", { outcome: "trades-not-a-list", desk: "journal" });
+      return { status: "error" };
+    }
     return readJournal(parsed as JournalDoc, "blob");
   } catch (e) {
     logEvent("snapshot.read", {
