@@ -33,6 +33,15 @@ describe("loadJournal", () => {
     expect(r.doc.trades.every((t) => t !== null && typeof t.closed_at === "string")).toBe(true);
   });
 
+  it("a trades field that is not a list is an unread journal, never an empty history", async () => {
+    for (const trades of [undefined, null, {}, "x"]) {
+      store.set(JOURNAL_PATHS.latest, JSON.stringify({ ...doc, trades }));
+      vi.resetModules();
+      const { loadJournal } = await import("@/lib/snapshot");
+      expect((await loadJournal()).status).toBe("error");
+    }
+  }, 20_000);                                                     // four fresh module loads
+
   it("changes nothing in a whole journal", async () => {
     store.set(JOURNAL_PATHS.latest, JSON.stringify(doc));
     const { loadJournal } = await import("@/lib/snapshot");

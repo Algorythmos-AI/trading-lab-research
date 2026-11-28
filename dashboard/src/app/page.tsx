@@ -34,7 +34,7 @@ export default async function OverviewPage() {
             </p>
           ) : null}
           <PaneBoundary name="Your account">
-            <AccountHero doc={doc} now={now} />
+            <AccountHero doc={doc} now={now} skipped={journal.status === "ok" ? (journal.skipped ?? 0) : 0} />
           </PaneBoundary>
           <PaneBoundary name="Profit and loss">
             <PnlOverview trades={doc.trades} now={now} />
