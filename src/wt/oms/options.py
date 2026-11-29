@@ -50,6 +50,7 @@ class OptionPlan:
     signal_bar: str                    # HH:MM, the bar that completed the setup
     state: str = "new"                 # new | entering | open | exiting | closed | cancelled | rejected | unresolved
     seq: int = 0
+    held_back: int = 0                 # ids the guard refused before the order left: never sent, so not counted
     entry_id: str = ""
     entry_sent_at: str = ""
     fill: float | None = None
@@ -140,7 +141,11 @@ class OptionsOMS:
     def _send(self, p: OptionPlan, order: Order, entry: bool) -> Order | None:
         """Guard, then send. None when the outcome is unknown (resolve by id later). Raises GuardRejected or
         BrokerRejected when nothing was placed."""
-        check(order, self.ctx(), self.lim, entry, p.root)
+        try:
+            check(order, self.ctx(), self.lim, entry, p.root)
+        except GuardRejected:
+            p.held_back += 1           # nothing left: the id must not count toward the day's orders (saved by the note)
+            raise
         self.orders_sent += 1
         try:
             return self.b.place(order)

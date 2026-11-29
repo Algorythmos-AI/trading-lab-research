@@ -1053,3 +1053,16 @@ def test_a_focus_of_desk_names_only_is_taken_as_before():
     assert cn.on_desk(None, desk) == (None, [])
     assert cn.desk_names({"names": "SPY"}) == [] and cn.desk_names(None) == []
     assert "XYZ" not in cn.read_desk() and "AMZN" in cn.read_desk()
+
+
+def test_a_restart_after_a_fill_over_the_premium_cap_keeps_entries_off(world):
+    """Audit 2026-11-28, finding J: on_fill turns entries off for a fill above the cap; a restart rebuilds that from
+    the day's plans instead of forgetting it."""
+    r, p = entered(world)
+    under = {**CFG, "contract": {**CFG["contract"], "max_ask": p.fill - 0.10}}
+    again = world["make"](under)
+    world["m"].now = at("10:30")
+    assert again.arm() is False and again.off["fill-over-cap"] == "a fill above the premium cap"
+    fine = world["make"]()
+    fine.arm()
+    assert "fill-over-cap" not in fine.off
