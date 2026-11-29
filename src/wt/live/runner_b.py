@@ -44,7 +44,7 @@ from wt.backtest.engine import size_position
 from wt.core import ledger
 from wt.core.clock import ET, et, to_utc_iso
 from wt.core.config import DATA_DIR, ROOT, STATE_DIR, env
-from wt.data.alpaca import DATA, AlpacaREST
+from wt.data.alpaca import DATA, AlpacaREST, call_deadline
 from wt.oms.manager import ACTIVE_POSITION, OMS, PlanStore, TradePlan
 from wt.ops import hc, locks
 from wt.ops import alerts as page
@@ -107,8 +107,23 @@ def _echo(text: str, stream: Any) -> None:
 
 
 def with_deadline(fn: Callable[..., T], *args: Any, deadline_s: float = DATA_DEADLINE_S) -> T:
-    """Run a data call with a hard deadline. On timeout the caller gets TimeoutError; the loop carries on."""
-    return _pool.submit(fn, *args).result(timeout=deadline_s)
+    """Run a data call with a hard deadline. On timeout the caller gets TimeoutError; the loop carries on.
+
+    The deadline cannot stop a call that has started, so the call runs under the same deadline (call_deadline): its
+    REST GETs stop retrying and waiting once the caller has given up, and the worker is free again. A call still
+    waiting for a worker is cancelled, so the calls of a slow spell never pile up and run late."""
+    end = time.monotonic() + deadline_s
+
+    def bounded() -> T:
+        with call_deadline(end):
+            return fn(*args)
+
+    fut = _pool.submit(bounded)
+    try:
+        return fut.result(timeout=deadline_s)
+    except cf.TimeoutError:
+        fut.cancel()
+        raise
 
 
 # DEC-0064 point 8: B's signal bars and latest quotes come from the consolidated tape, the only stock feed. Nothing

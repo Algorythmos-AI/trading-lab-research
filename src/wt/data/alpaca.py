@@ -9,9 +9,11 @@ Free plan facts (verified 2026-09-27, see research/decisions/DEC-0003):
 """
 from __future__ import annotations
 
+import contextlib
+import threading
 import time
 from collections import deque
-from typing import Iterable
+from typing import Iterable, Iterator
 
 import pandas as pd
 import requests
@@ -21,6 +23,25 @@ from wt.data.feeds import require_feed
 
 DATA = "https://data.alpaca.markets"
 TRADING = "https://paper-api.alpaca.markets"
+
+_call = threading.local()
+
+
+@contextlib.contextmanager
+def call_deadline(end: float) -> Iterator[None]:
+    """Every `AlpacaREST.get` this thread makes inside the block gives up at `end` (a time.monotonic value): a wait
+    or a retry that would run past it raises TimeoutError instead, and a request's timeout is cut to the time left.
+
+    The live runners' `with_deadline` wraps each data call in it with the caller's own deadline. That deadline returns
+    to the caller but cannot stop the call, and an unbounded retry during an outage used to hold the four data
+    workers for minutes. Outside any block (research, routine jobs, the runners' startup reads on the main thread),
+    `get` retries as before."""
+    prior = getattr(_call, "end", None)
+    _call.end = end if prior is None else min(prior, end)
+    try:
+        yield
+    finally:
+        _call.end = prior
 
 
 class RateLimiter:
@@ -91,16 +112,32 @@ class AlpacaREST:
 
     def get(self, url: str, params: dict | None = None, tries: int = 8) -> dict | list:
         require_feed(url, params)          # a data request without a feed would follow the subscription (B9)
+        end = getattr(_call, "end", None)  # set only inside call_deadline: the caller has a deadline
+
+        def left(wait: float = 0.0) -> float:
+            """Seconds left before `end` (no limit outside call_deadline). TimeoutError when `wait` would not fit."""
+            if end is None:
+                return float("inf")
+            rest = end - time.monotonic()
+            if rest <= wait:
+                raise TimeoutError(f"GET gave up at its caller's deadline: {url}")
+            return rest
+
         for attempt in range(tries):
+            left()
             self.rl.wait()
             try:
-                r = self.s.get(url, params=params, timeout=60)
+                r = self.s.get(url, params=params, timeout=min(60, left()))
             except requests.RequestException:
-                time.sleep(min(60, 2 ** attempt))
+                wait = min(60, 2 ** attempt)
+                left(wait)
+                time.sleep(wait)
                 continue
             if r.status_code == 429 or r.status_code >= 500:
                 ra = r.headers.get("Retry-After")
-                time.sleep(float(ra) if ra and ra.replace(".", "").isdigit() else min(60, 2 ** attempt + 1))
+                wait = float(ra) if ra and ra.replace(".", "").isdigit() else min(60, 2 ** attempt + 1)
+                left(wait)
+                time.sleep(wait)
                 continue
             r.raise_for_status()
             return r.json()
