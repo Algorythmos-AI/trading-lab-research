@@ -387,7 +387,7 @@ class Runner:
             attempts[p.root] = attempts.get(p.root, 0) + 1
         return Context(
             now=self.now(), names_today=set(self.names), entries_today=len(filled), attempts=attempts,
-            orders_today=sum(p.seq for p in today), open_positions=sum(p.state in ("open", "exiting") for p in self.plans),
+            orders_today=sum(p.seq - p.held_back for p in today), open_positions=sum(p.state in ("open", "exiting") for p in self.plans),
             unknown_outstanding=any(p.state == "entering" and p.trade_id != self.sending for p in self.plans),
             account_holds=set(self.account_holds),
             own_qty={p.symbol: p.own_qty for p in self.plans if p.active},
@@ -412,6 +412,8 @@ class Runner:
                 self.store.save(p)
         if self.exits_only:
             self.off["exits-only"] = self.exits_only
+        if any(self.over_cap(p) for p in self.today()):   # on_fill turned entries off; a restart must not undo it
+            self.off["fill-over-cap"] = "a fill above the premium cap"
         if (self.state / "chain-broken").exists():    # wt.ops.backup.flag_chain: the desk's journal chain is broken
             self.off["evidence-chain"] = "evidence chain broken"
         if str(self.cfg.get("orders")) != "paper":
@@ -786,6 +788,10 @@ class Runner:
             return False
         return not any(q.broker_stop == "refused" for q in self.plans)
 
+    def over_cap(self, p: OptionPlan) -> bool:
+        """The entry filled above the premium cap: entries stay off for the rest of the session."""
+        return p.fill is not None and p.fill > float(self.cfg["contract"]["max_ask"]) + 1e-9
+
     def on_fill(self, p: OptionPlan) -> None:
         slip = None if not p.quoted_ask or p.fill is None else round((p.fill - p.quoted_ask) / p.quoted_ask * 100, 2)
         self.write("filled", trade_id=p.trade_id, symbol=p.symbol, setup=p.setup, side=p.side, fill=p.fill,
@@ -795,7 +801,7 @@ class Runner:
                         "record and the plan file have the name, the setup and the level.", 3)
         if self.shadow is not None and p.fill is not None:
             self.arms_guard("runner", self.arms_runner, p)
-        if p.fill is not None and p.fill > float(self.cfg["contract"]["max_ask"]) + 1e-9:
+        if self.over_cap(p):
             self.off["fill-over-cap"] = "a fill above the premium cap"
             self.exit(p, "operational", self.now())
         self.check_feed_fit()
