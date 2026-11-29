@@ -1066,3 +1066,117 @@ def test_a_restart_after_a_fill_over_the_premium_cap_keeps_entries_off(world):
     fine = world["make"]()
     fine.arm()
     assert "fill-over-cap" not in fine.off
+
+
+def test_a_restart_inside_a_names_cooldown_keeps_it(world):
+    """Audit 2026-11-28: the cooldown after a losing trade lived only in memory, so a restart let the name trade again
+    at once. Arm rebuilds it from the day's closed plans."""
+    r, p = entered(world)
+    world["m"].bid_fn = lambda t: 1.04
+    run_until(r, world["m"], world["b"], at("10:27"))
+    assert p.state == "closed" and (p.pnl(r.fee) or 0) < 0
+    first = r.names["SPY"].cooldown_until
+    assert first is not None
+    again = world["make"]()
+    again.arm()
+    until = again.names["SPY"].cooldown_until
+    assert until is not None and abs((until - first).total_seconds()) < 60
+    world["m"].now = until + dt.timedelta(minutes=1)              # once it has passed, nothing is restored
+    later = world["make"]()
+    later.arm()
+    assert later.names["SPY"].cooldown_until is None
+
+
+def test_a_restart_keeps_the_names_the_session_chose_at_arm(world):
+    """Audit 2026-11-28: a restart read the focus route again, so a later edition, or the route down at that moment,
+    gave the session other names. Arm keeps the names it chose, and a restart trades those."""
+    rows = _eighty_daily_bars()
+    m = world["m"]
+    m.daily = lambda symbols, start, end: {s: rows for s in symbols}
+    m.contracts = lambda root, expiry, last=None: {f"{root}261019C00580000": 5000.0}
+    morning = ("AMZN", "META", "TSLA")
+    m.focus = lambda: ({"items": [{"symbol": x, "rank": i + 1, "bias": "range"} for i, x in enumerate(morning)]},
+                       "2026-10-19")
+    r = world["make"]()
+    del r.prepare
+    m.now = at("09:25")
+    r.arm()
+    chose = sorted(r.names)
+    assert {"AMZN", "META", "TSLA"} <= set(chose)
+    reads: list[int] = []
+
+    def later_focus():
+        reads.append(1)
+        return {"items": [{"symbol": "NVDA", "rank": 1, "bias": "range"}]}, "2026-10-19"
+
+    m.focus = later_focus
+    world["rows"].clear()
+    m.now = at("11:00")
+    again = world["make"]()
+    del again.prepare
+    again.arm()
+    assert sorted(again.names) == chose and reads == []
+    (n,) = events(world["rows"], "names")
+    assert n["restart"] is True and n["source"] == r.names_source and n["off_desk"] == []
+
+
+def test_a_restart_before_entries_can_run_chooses_the_names_afresh(world):
+    """Before the first entry time and with no plan today, a restart chooses as a first arm would: a focus route that
+    was down at 09:25, or an edition not yet up, must not leave the session on its fallback names all day."""
+    rows = _eighty_daily_bars()
+    m = world["m"]
+    m.daily = lambda symbols, start, end: {s: rows for s in symbols}
+    m.contracts = lambda root, expiry, last=None: {f"{root}261019C00580000": 5000.0}
+    m.focus = lambda: (None, None)                                     # the route is down at the first arm
+    r = world["make"]()
+    del r.prepare
+    m.now = at("09:25")
+    r.arm()
+    assert r.names_source == "fallback"
+    m.focus = lambda: ({"items": [{"symbol": x, "rank": i + 1, "bias": "range"}
+                                  for i, x in enumerate(("AMZN", "META", "TSLA"))]}, "2026-10-19")
+    m.now = at("09:40")
+    again = world["make"]()
+    del again.prepare
+    again.arm()
+    assert {"AMZN", "META", "TSLA"} <= set(again.names) and again.names_source.startswith("focus")
+
+
+def test_an_unreadable_or_other_sessions_names_file_is_not_used(world):
+    r = world["make"]()
+    path = r.names_path()
+    assert r.chosen_names() is None
+    path.parent.mkdir(parents=True)
+    path.write_text("{not json")
+    assert r.chosen_names() is None and events(world["rows"], "names_not_restored")
+    path.write_text(json.dumps({"session": "2026-10-16", "source": "focus", "names": ["SPY"]}))
+    assert r.chosen_names() is None
+    path.write_text(json.dumps({"session": "2026-10-19", "source": "focus", "names": []}))
+    assert r.chosen_names() is None
+    path.write_text(json.dumps({"session": "2026-10-19", "source": "hand-edited", "names": ["SPY"]}))
+    assert r.chosen_names() is None                    # the clone document accepts only its own source values
+    path.write_text(json.dumps({"session": "2026-10-19", "source": "focus", "names": ["spy"]}))
+    assert r.chosen_names() == (["SPY"], "focus")
+
+
+def test_a_restart_drops_a_saved_name_taken_off_the_desk_and_keeps_the_index_names(world, monkeypatch):
+    rows = _eighty_daily_bars()
+    m = world["m"]
+    m.daily = lambda symbols, start, end: {s: rows for s in symbols}
+    m.contracts = lambda root, expiry, last=None: {f"{root}261019C00580000": 5000.0}
+    m.focus = lambda: ({"items": [{"symbol": x, "rank": i + 1, "bias": "range"}
+                                  for i, x in enumerate(("AMZN", "META", "TSLA"))]}, "2026-10-19")
+    r = world["make"]()
+    del r.prepare
+    m.now = at("09:25")
+    r.arm()
+    index = {*CFG["names"]["fallback"], *CFG["names"].get("standing", [])} & set(r.names)
+    monkeypatch.setattr(runner_o.clone_names, "read_desk", lambda: ["AMZN", "TSLA"])     # META taken off the desk
+    world["rows"].clear()
+    m.now = at("11:00")
+    again = world["make"]()
+    del again.prepare
+    again.arm()
+    assert "META" not in again.names and {"AMZN", "TSLA"} <= set(again.names) and index <= set(again.names)
+    (n,) = events(world["rows"], "names")
+    assert n["off_desk"] == ["META"] and n["restart"] is True
