@@ -92,6 +92,8 @@ sudo -u wt /usr/local/bin/wt-deploy 'rollback runtime-YYYYMMDD-N'
 ```
 
 This runs `make rollback TAG=…` under the same gate. See [rollback.md](../runbooks/rollback.md).
+If the rolled-back release changed what `wt-install-units` installs, reinstall with `sudo wt-install-units --allow-older`:
+without it the installer refuses a commit older than the last one it installed (`/etc/wt/installed-commit`).
 
 ## 5. What a pull request into `integration` changes, by path
 

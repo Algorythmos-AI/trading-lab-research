@@ -428,7 +428,7 @@ def test_the_helpers_check_the_copy_with_the_units_own_interpreter():
     assert '"${check[@]}" -I -S -B -c "import sys; sys.path.insert(0, \'$stage\'); from wt.webull.pull import main"' in code
     inst = (OCI / "bin" / "wt-install-units").read_text()
     assert f'runuser -u wt-webull -- /usr/bin/python3 -I -S -B -c "{PULL_IMPORT}"' in inst
-    assert '/usr/local/bin/wt-webull-code install "$root/src/wt/webull" "$webull_tree"' in inst
+    assert '/usr/local/bin/wt-webull-code install "$stage/src/wt/webull" "$webull_tree"' in inst    # from the pinned stage
     assert "src/wt/webull/*.py" not in inst and "/opt/wt-webull.d" not in inst     # nothing copied but by the hash
     assert "--webull-tree" in inst and 'exit "$webull_rc"' in inst
 

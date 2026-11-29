@@ -170,8 +170,8 @@ def test_boot_reconcile_starts_only_units_whose_timer_is_enabled():
 
 def test_install_units_installs_helpers_and_static_units_and_records_the_fingerprint():
     text = (BIN / "wt-install-units").read_text()
-    for needle in ("install -m 0755 deploy/oci/bin/* /usr/local/bin/", "install -m 0644 deploy/oci/systemd/*",
-                   "wt.ops.units fingerprint", "/etc/wt/installed.sha256", "wt-backup.timer wt-restore-test.timer",
+    for needle in ('"$stage"/deploy/oci/bin/* /usr/local/bin/', '"$stage"/deploy/oci/systemd/* /etc/systemd/system/',
+                   "pinned fingerprint", "/etc/wt/installed.sha256", "wt-backup.timer wt-restore-test.timer",
                    "systemctl disable --now", "chrony-wait.service"):
         assert needle in text, needle
     assert text.index("make -s gate") < text.index("install -m")        # never installs with the gate closed
