@@ -1,9 +1,9 @@
 """The primary lease: at most one host may trade strategy B (ADR 0004, cutover).
 
 The lease is one small JSON object in R2 (`wt-leases/paper-b`): {holder, acquired, expires}. Sleeve S (DEC-0066) has
-its own object beside it (`wt-leases/paper-s`, the `key` argument), so neither sleeve's lease says anything about the
-other's. A host acquires or
-renews it when its runner arms, with a conditional write, so two hosts can never both believe they hold it:
+its own object beside it (`wt-leases/paper-s`, the `key` argument), and so does the options clone (`wt-leases/paper-o`,
+wt.live.runner_o), so no desk's lease says anything about another's. A host acquires or renews it when its runner
+arms, with a conditional write, so two hosts can never both believe they hold it:
   * no lease yet             -> PUT If-None-Match: *            (only one creator wins)
   * held by us, or expired   -> PUT If-Match: <etag we read>     (a concurrent writer makes ours fail)
   * held by another, valid   -> refused
@@ -24,7 +24,8 @@ from wt.ops.r2 import R2, Response
 BUCKET = os.environ.get("R2_LEASE_BUCKET", "wt-leases")
 KEY = "paper-b"
 KEY_S = "paper-s"                 # sleeve S's lease (wt.live.runner_s)
-KEYS = (KEY, KEY_S)
+KEY_O = "paper-o"                 # the options clone's lease (wt.live.runner_o)
+KEYS = (KEY, KEY_S, KEY_O)
 TTL = dt.timedelta(hours=20)
 
 
@@ -95,7 +96,7 @@ def break_lease(client: R2 | None = None, by: str = "owner", key: str = KEY) -> 
 
 
 def main(args: list[str]) -> Result:
-    """`[break] [paper-b|paper-s]`: acquire (or, with `break`, expire) the named lease; strategy B's by default.
+    """`[break] [paper-b|paper-s|paper-o]`: acquire (or, with `break`, expire) the named lease; strategy B's by default.
     Anything else is a usage error and touches no lease: a mistyped name must never act on the default one."""
     rest = list(args)
     brk = bool(rest) and rest[0] == "break"

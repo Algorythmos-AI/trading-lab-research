@@ -5,7 +5,8 @@
 One session, from arm (09:25 New York) to the close. Every 10 seconds it reads the account, the stock bars and the
 quotes of what it holds; it manages an open trade first and looks for an entry only on a 2-minute bar that has
 just finished. Its own checks run while it trades: a failed check narrows what it may do (no new entries, exits
-only, flatten) and pages, and never waits for an answer.
+only, flatten) and pages, and never waits for an answer. On the host (WT_HOST=systemd) it enters only while it holds
+its own primary lease (`wt-leases/paper-o`, wt.ops.lease; `take_lease`); a shadow host and a console checkout take none.
 
 Records: the hash-chained journal `data/live/options_journal.jsonl` (arm, orders, fills, exits, trades, latches,
 feed checks, pages) and one decision line per name per finished bar in `var/options/decisions/<date>.jsonl`.
@@ -1444,6 +1445,30 @@ def for_role(broker: Any, exits_only: str | None) -> tuple[Any, str | None]:
     return ShadowBroker(broker), "shadow host: this session never places orders"
 
 
+LEASE_PAGE = "options-clone:lease"
+
+
+def take_lease(pager: Any, exits_only: str | None) -> str | None:
+    """On the host (WT_HOST=systemd, a primary role) the clone trades only while it holds its own primary lease
+    (`wt-leases/paper-o`, wt.ops.lease), as Gap Hunter holds `paper-s`: two hosts can never both enter for it (ADR
+    0004). Refused, or any doubt, means entries off for the session and exits still managed, and a page. Returns the
+    session's exits-only reason: the one it already had, else the lease's."""
+    from wt.ops import lease
+    try:
+        got = lease.acquire(key=lease.KEY_O)
+    except Exception as e:  # noqa: BLE001 — any doubt refuses (entries off, exits managed)
+        got = lease.Result(False, f"lease check failed ({e.__class__.__name__})")
+    write("lease", held=got.ok, reason=got.reason)
+    if got.ok:
+        pager.resolve(LEASE_PAGE, "Options clone: primary lease held", "The lease is held again.")
+        return exits_only
+    pager.fire(LEASE_PAGE, "Options clone: no primary lease, entries off",
+               "The lease was not held; the session's journal (lease) says why. Exits are still managed. See the "
+               "backups and lease runbook.", 4)
+    write("page", key="lease", title="Options clone: no primary lease, entries off")   # the review lists the day's pages
+    return exits_only or "primary lease not held"            # the why stays in the journal, never a page or the site
+
+
 def run(day: dt.date | None = None) -> int:
     """The production session. Exits 0 on a day with no session; non-zero only when it could not run."""
     from wt.brokers.alpaca_options_paper import AlpacaOptionsPaperBroker, keys
@@ -1487,7 +1512,9 @@ def run(day: dt.date | None = None) -> int:
             return 2
         broker, exits_only = for_role(broker, "exits-only launch" if env("WT_EXITS_ONLY", "") == "1" else None)
         if exits_only and exits_only.startswith("shadow host"):
-            write("shadow_role", wrapped=type(broker).__name__)
+            write("shadow_role", wrapped=type(broker).__name__)      # a shadow host takes no lease
+        elif env("WT_HOST", "") == "systemd":
+            exits_only = take_lease(pager, exits_only)                # a console checkout takes none either
         macro, earnings = load_events()
         r = Runner(day, cfg, lim, AlpacaFeeds(k[0], k[1], "opra" if (OPT / "switches" / "opra").exists()
                                               else str(cfg["feeds"]["option"]),

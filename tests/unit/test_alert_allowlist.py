@@ -309,6 +309,8 @@ site(f"{RO}.verify::'not-flat' | 'Options clone NOT FLAT'", {"own": {T}, "now": 
 site(f"{RO}.verify::'not-flat-unplanned' | 'Options clone NOT FLAT: positions no plan holds'",
      {"unplanned": [T], "now": T})
 site("src/wt/live/runner_o.py::run::'options-clone:broker' | 'Options clone could not connect'", {})
+site("src/wt/live/runner_o.py::take_lease::LEASE_PAGE | 'Options clone: no primary lease, entries off'", {})
+site("src/wt/live/runner_o.py::take_lease::LEASE_PAGE | 'Options clone: primary lease held'", {})
 site("src/wt/ops/backup.py::flag_chain::key | title", drive_flag_chain)
 site("src/wt/ops/backup.py::nightly::'anchor' | 'Daily evidence anchor failed'", {"why": T})
 site("src/wt/ops/backup.py::nightly::'anchor' | 'Daily evidence anchor: ok'", {"why": T})
