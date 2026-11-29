@@ -48,13 +48,14 @@ unchanged (ADR 0010).
 | Helper | Who runs it | What it does |
 |---|---|---|
 | `wt-deploy` | `wt`, as `sudo -u wt /usr/local/bin/wt-deploy <cmd>` | The only deploy entry point: `gate`, `status`, `preflight`, `deploy [<sha>]`, `units-diff`, `rollback runtime-<tag>` ([deploy.md](deploy.md)) |
-| `wt-install-units` | owner, `sudo` | Installs the rendered job units and the static units, and enables the timers. Refuses while the deploy gate is closed |
+| `wt-install-units` | owner, `sudo` | Installs the rendered job units, the static units and the helpers, and enables the timers. Everything it installs comes from the deployed commit as GitHub's `main` holds it (`wt-install-source`), never from the checkout `wt` owns. Refuses while the deploy gate is closed, when the commit can't be staged from GitHub, or when it is older than the last install (`/etc/wt/installed-commit`); `--allow-older` for a deliberate rollback |
 | `wt-set-secrets` | owner, `sudo` | Prompts for each secret (hidden) and writes `/etc/wt/secrets.env` |
 | `wt-set-webull-secret` | owner, `sudo` | Writes `/etc/wt/webull.env` |
 | `wt-fetch-secrets` | root, at boot | Copies the secrets into tmpfs; writes the paging file |
 | `wt-boot-reconcile` | root, at boot | Starts a desk or job whose window the boot fell into |
 | `wt-alert` | root, on a unit's failure | Pages the owner through ntfy |
 | `wt-webull-code` | `wt-install-units` | Installs the Webull reader's code, only at the tree hash the owner names |
+| `wt-install-source` | `wt-install-units` | Fetches the deployed commit from GitHub's `main` into a root-owned folder (`/var/lib/wt-install`, 0700) and stages only the install files; refuses a commit not on `main`, a link, or bad input. Uses `GH_TOKEN` from the secrets, in git's environment only |
 
 `deploy/gcp/bin` holds two GCP-only helpers:
 - `wt-seed-vm` runs on the Mac and carries runtime state to the host;

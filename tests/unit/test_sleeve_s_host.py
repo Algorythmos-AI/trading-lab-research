@@ -124,7 +124,7 @@ def test_the_installer_removes_a_unit_that_is_no_longer_a_job():
     loop = text.split('if [[ -r "$list" ]]; then')[1].split("\nfi\n")[0]
     assert 'comm -23 <(sort "$list")' in loop                            # installed before, not rendered now
     assert 'systemctl disable --now "$u"' in loop and 'rm -f "/etc/systemd/system/$u"' in loop
-    assert text.index("units render --out var/units") < text.index('if [[ -r "$list" ]]; then')
+    assert text.index('pinned render --out "$stage/units"') < text.index('if [[ -r "$list" ]]; then')
 
 
 def test_a_paper_b_unit_still_installed_runs_nothing_and_fails_nothing(jobroot, monkeypatch, capsys):  # noqa: F811
