@@ -122,7 +122,8 @@ class Bucket:
 
 def test_the_default_lease_is_still_strategy_bs():
     s = Bucket()
-    assert lease.KEY == "paper-b" and lease.KEY_S == "paper-s" and lease.KEYS == ("paper-b", "paper-s")
+    assert lease.KEY == "paper-b" and lease.KEY_S == "paper-s" and lease.KEY_O == "paper-o"
+    assert lease.KEYS == ("paper-b", "paper-s", "paper-o")
     assert lease.acquire(s, "gcp-use1").ok and lease.acquire(client=s, holder="gcp-use1").ok
     assert {k for _, _, k in s.seen} == {"paper-b"} and list(s.objs) == ["paper-b"]
     assert lease.break_lease(s).ok and json.loads(s.objs["paper-b"][0])["holder"] == "broken-by-owner"
@@ -146,7 +147,19 @@ def test_sleeve_s_has_its_own_lease_and_neither_says_anything_about_the_other():
     assert lease.acquire(s, "third", key="paper-s").ok                    # expiry, on the store's clock
 
 
-@pytest.mark.parametrize("key", ["", "paper-o", "paper-b/../x", "PAPER-S"])
+def test_the_options_clone_has_its_own_lease_and_says_nothing_about_the_sleeves():
+    s = Bucket()
+    assert lease.acquire(s, "gcp-use1", key="paper-s").ok
+    assert lease.acquire(s, "other-host", key=lease.KEY_O).ok
+    assert json.loads(s.objs["paper-o"][0])["holder"] == "other-host"
+    r = lease.acquire(s, "gcp-use1", key="paper-o")
+    assert not r.ok and "held by other-host" in r.reason
+    s_before = s.objs["paper-s"]
+    assert lease.break_lease(s, key="paper-o").ok and s.objs["paper-s"] == s_before
+    assert lease.acquire(s, "gcp-use1", key="paper-o").ok
+
+
+@pytest.mark.parametrize("key", ["", "paper-q", "paper-b/../x", "PAPER-S", "PAPER-O"])
 def test_a_lease_this_code_does_not_name_is_refused_before_the_store_is_asked(key):
     s = Bucket()
     assert not lease.acquire(s, "h", key=key).ok and not lease.break_lease(s, key=key).ok

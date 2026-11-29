@@ -107,7 +107,7 @@ preflight: ## Run every job's preflight as its scheduler would (launchd's minima
 uninstall-agents: ## OWNER: stop and remove every com.wt.* launchd agent (the Mac stops running jobs; cutover, plan v7)
 	$(PY) -m wt.ops.agents uninstall
 
-lease-break: ## OWNER: expire a primary lease now (after a host that held it is gone for good): make lease-break LEASE=paper-s (no LEASE: the retired QQQ rule's, DEC-0069)
+lease-break: ## OWNER: expire a primary lease now (after a host that held it is gone for good): make lease-break LEASE=paper-s or LEASE=paper-o (no LEASE: the retired QQQ rule's, DEC-0069)
 	$(PY) -m wt.ops.lease break $(LEASE)
 
 agents-diff: ## Which installed launchd agents differ from the code

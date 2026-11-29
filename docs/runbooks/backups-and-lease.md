@@ -47,6 +47,13 @@ rules and the same token: neither lease says anything about the other. Refused m
 its exits are managed, and the page is "Sleeve S: no primary lease". Break it with
 `python -m wt.ops.lease break paper-s` (`make lease-break LEASE=paper-s`). A console checkout takes no lease.
 
+The options clone (job `paper-o`) has its own lease too, `wt-leases/paper-o`, with the same rules and the same token
+(since the audit of 2026-11-28; before it the clone took no lease). Refused, or any doubt, means the clone's entries
+are off for the session, its exits are managed, the journal row `lease` says why, and the page is "Options clone: no
+primary lease, entries off" (`options-clone:lease`, priority 4); it clears when a session holds the lease. Break it
+with `python -m wt.ops.lease break paper-o` (`make lease-break LEASE=paper-o`). A shadow host and a console checkout
+take no lease.
+
 ## Shadow role
 `WT_ROLE=shadow` (Vault) makes the VM's runner turn entries off for every session and wraps its broker so any
 order call raises. Its dashboard snapshots (key id `DASHBOARD_KEY_ID`) land in `shadow/latest.json` until the
