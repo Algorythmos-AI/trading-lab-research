@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Root, run by wt-install-units: a root-owned copy of what wt-install-units installs (the static units, the helpers
+# and the four stdlib-only files that render the job units), taken from GitHub's `main`, never from the checkout `wt`
+# owns. The checkout names the commit only; GitHub says what that commit holds.
+#   wt-install-source <commit sha> [<last installed sha> | --allow-older]
+#                                       # prints the stage folder; the caller removes it when done
+# The commit must be on `main` within its last FETCH_DEPTH commits (a deploy installs a recent release), must hold
+# this helper itself (a commit from before the pinned install would bring back the installer that trusted `wt`), and
+# must descend from the last installed commit unless the owner passes --allow-older for a deliberate rollback. The stage
+# is a fresh mktemp folder under /var/lib/wt-install, root-owned and 0700, filled by `git archive` from a repository
+# root created here (no hooks, no config wt wrote). A link anywhere in the stage refuses the install.
+# The fetch is anonymous first (a public repository needs no credential, and a stale token can't break it). Only if
+# that fails is GH_TOKEN, from the secrets file, tried, in git's environment only (never an argument, never in
+# `ps`). `wt` can read that token too, so it must be read-only (contents: read): with push or merge rights, `wt`
+# could put a commit of its own on main.
+# Exit: 0 staged, 2 refused (bad input, a link, not on main), 3 GitHub could not be read. Nothing is installed here.
+set -euo pipefail
+url="https://github.com/Algorythmos-AI/trading-lab-research.git"
+base=/var/lib/wt-install
+env_file=/run/wt-secrets/env
+depth=500
+# What wt-install-units installs and renders from. units.py and schedule.py import only the standard library
+# (tests/unit/test_install_units_pinned.py holds them to it), so the system python3 renders them with -I -S.
+paths=(deploy/oci/bin deploy/oci/systemd src/wt/__init__.py src/wt/ops/__init__.py src/wt/ops/units.py
+       src/wt/ops/schedule.py src/wt/webull)
+# Test only: tests/unit/test_install_units_pinned.py sets WT_INSTALL_SOURCE_TEST=1 and these. Production sets none.
+if [[ "${WT_INSTALL_SOURCE_TEST:-}" == "1" ]]; then
+  [[ $EUID -ne 0 ]] || { echo "test mode is refused as root" >&2; exit 2; }
+  url="${WT_INSTALL_SOURCE_URL:?}"
+  base="${WT_INSTALL_SOURCE_BASE:?}"
+  env_file="${WT_INSTALL_SOURCE_ENV:-/nonexistent}"
+  depth="${WT_INSTALL_SOURCE_DEPTH:-$depth}"
+  echo "wt-install-source: test mode ($url)" >&2
+else
+  [[ $EUID -eq 0 ]] || { echo "run as root (sudo wt-install-units)" >&2; exit 2; }
+fi
+
+sha="${1:-}"
+since="${2:-}"
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "refused: the commit must be 40 hex digits" >&2; exit 2; }
+[[ -z "$since" || "$since" == "--allow-older" || "$since" =~ ^[0-9a-f]{40}$ ]] ||
+  { echo "refused: the last installed commit must be 40 hex digits (or --allow-older)" >&2; exit 2; }
+
+umask 077
+install -d -m 0700 "$base"
+work=$(mktemp -d "$base/src.XXXXXX")
+stage="$work/tree"
+fail() { local rc="$1"; shift; echo "$*" >&2; rm -rf "$work"; exit "$rc"; }
+
+# A repository of root's own: no hooks run, no config but what is set here.
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+git_() { git -C "$work/repo" -c core.hooksPath=/dev/null -c protocol.file.allow=user "$@"; }
+git init -q "$work/repo"
+if ! git_ fetch -q --depth="$depth" "$url" main 2>"$work/fetch.err"; then
+  token=""
+  [[ -r "$env_file" ]] && token=$(sed -n 's/^GH_TOKEN=//p' "$env_file" | head -n 1)
+  [[ -n "$token" ]] || fail 3 "GitHub could not be read ($(head -c 300 "$work/fetch.err")); nothing installed"
+  auth=$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+  rc=0; git_ fetch -q --depth="$depth" "$url" main 2>"$work/fetch.err" || rc=$?
+  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 token auth
+  (( rc == 0 )) ||
+    fail 3 "GitHub could not be read, with or without GH_TOKEN ($(head -c 300 "$work/fetch.err")); nothing installed"
+fi
+git_ cat-file -e "$sha^{commit}" 2>/dev/null ||
+  fail 2 "refused: $sha is not on GitHub's main (its last $depth commits); nothing installed"
+if [[ -n "$since" && "$since" != "--allow-older" ]]; then
+  git_ cat-file -e "$since^{commit}" 2>/dev/null ||
+    fail 2 "refused: the last installed commit $since is beyond main's last $depth commits, so descent can't be checked; check the deployed commit, then: sudo wt-install-units --allow-older"
+  git_ merge-base --is-ancestor "$since" "$sha" 2>/dev/null ||
+    fail 2 "refused: $sha does not descend from the last installed commit $since (a downgrade); for a deliberate rollback: sudo wt-install-units --allow-older"
+fi
+
+mkdir "$stage"
+git_ archive --format=tar "$sha" -- "${paths[@]}" | tar -x -C "$stage" --no-same-owner ||
+  fail 2 "refused: $sha does not hold every file wt-install-units needs; nothing installed"
+links=$(find "$stage" -type l -print)
+[[ -z "$links" ]] || fail 2 "refused: a link in $sha's install files: $links; nothing installed"
+[[ -f "$stage/deploy/oci/bin/wt-install-source" ]] ||
+  fail 2 "refused: $sha predates the pinned install (it has no wt-install-source); nothing installed"
+rm -rf "$work/repo" "$work/fetch.err"
+echo "$stage"

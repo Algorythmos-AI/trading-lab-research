@@ -13,17 +13,24 @@
 #     it is (on a first install there is none, and the Webull timer stays off);
 #   * the Webull read-only timer, when the owner has put the key on the host (wt-set-webull-secret) and the copy
 #     loads as wt-webull;
-#   sudo wt-install-units [--webull-tree <sha256>]
+#   sudo wt-install-units [--webull-tree <sha256>] [--allow-older]
 #   * /etc/wt/installed.sha256, the fingerprint of all of it (python -m wt.ops.units fingerprint), kept as a record.
 #     Nothing reads it today: the unattended deploy decides by path (deploy.OWNER_PATHS) and by units.diff.
+# What it installs as root never comes from the checkout `wt` owns (ADR 0011's residual risk, closed 2026-11-29):
+# wt-install-source fetches the deployed commit from GitHub's main into a root-owned folder, the job units are
+# rendered there by the system python3 (-I -S: the standard library only), and the static units, the helpers and
+# the fingerprint are taken from that folder. The checkout only names the commit, and GitHub must hold it on main.
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "run with sudo" >&2; exit 2; }
 webull_tree=""
-case "${1:-}" in
-  "") ;;
-  --webull-tree) webull_tree="${2:?--webull-tree needs the sha256 from the merged commit}" ;;
-  *) echo "usage: sudo wt-install-units [--webull-tree <sha256>]" >&2; exit 2 ;;
-esac
+allow_older=""
+while (( $# )); do
+  case "$1" in
+    --webull-tree) webull_tree="${2:?--webull-tree needs the sha256 from the merged commit}"; shift 2 ;;
+    --allow-older) allow_older=1; shift ;;           # a deliberate rollback to a commit before the last install
+    *) echo "usage: sudo wt-install-units [--webull-tree <sha256>] [--allow-older]" >&2; exit 2 ;;
+  esac
+done
 root=/home/wt/trading
 as_wt() { runuser -u wt -- env WT_HOST=systemd WT_ENV_FILE=/run/wt-secrets/env PYTHONPATH=src "$@"; }
 cd "$root"
@@ -33,10 +40,29 @@ if dirty=$(runuser -u wt -- git -C "$root" status --porcelain -- src/wt/webull d
   echo "warning: src/wt/webull or deploy/oci in $root differs from its commit:" >&2
   printf '  %s\n' "$dirty" >&2
 fi
-rm -rf var/units && as_wt .venv/bin/python -m wt.ops.units render --out var/units --root "$root"
+# The code to install: the deployed commit, as GitHub's main holds it, never the files wt can change.
+sha=$(runuser -u wt -- git -C "$root" rev-parse HEAD 2>/dev/null) || { echo "cannot read the deployed commit" >&2; exit 2; }
+# The last commit installed: a new install must descend from it, so wt can't name an older commit to bring back an
+# older installer or unit (a deliberate rollback passes --allow-older).
+installed_commit=/etc/wt/installed-commit
+since=""
+if [[ -n "$allow_older" ]]; then since="--allow-older"
+elif [[ -e "$installed_commit" ]]; then
+  since=$(head -n 1 "$installed_commit" 2>/dev/null || true)
+  [[ "$since" =~ ^[0-9a-f]{40}$ ]] ||
+    { echo "not installing: $installed_commit is not a commit id; check it (or pass --allow-older)" >&2; exit 2; }
+fi
+stage=$(/usr/local/bin/wt-install-source "$sha" ${since:+"$since"}) || { echo "not installing: the deployed commit could not be staged from GitHub" >&2; exit 2; }
+[[ "$stage" =~ ^/var/lib/wt-install/src\.[A-Za-z0-9]+/tree$ && -d "$stage" ]] || { echo "not installing: unexpected stage '$stage'" >&2; exit 2; }
+trap 'rm -rf "${stage%/tree}"' EXIT
+pinned() { /usr/bin/python3 -I -S -B -c "import sys; sys.path.insert(0, sys.argv[1]); from wt.ops.units import main; sys.exit(main(sys.argv[2:]))" "$stage/src" "$@"; }
+pinned render --out "$stage/units" --root "$root"
+if ! diff -rq "$stage/deploy/oci" "$root/deploy/oci" >/dev/null 2>&1; then
+  echo "note: $root/deploy/oci differs from $sha on GitHub; installing GitHub's" >&2
+fi
 list=/etc/wt/installed-units.txt
 install -d -m 0750 -o root -g wt /etc/wt     # as wt-set-secrets and wt-fetch-secrets make it: wt reads installed.sha256
-mapfile -t new < <(cd var/units && ls wt-*.service wt-*.timer)
+mapfile -t new < <(cd "$stage/units" && ls wt-*.service wt-*.timer)
 if [[ -r "$list" ]]; then
   for u in $(comm -23 <(sort "$list") <(printf '%s\n' "${new[@]}" | sort)); do
     echo "removing $u (no longer a job)"
@@ -44,14 +70,16 @@ if [[ -r "$list" ]]; then
     rm -f "/etc/systemd/system/$u"
   done
 fi
-install -m 0644 var/units/wt-*.service var/units/wt-*.timer /etc/systemd/system/
-install -m 0644 deploy/oci/systemd/* /etc/systemd/system/
-install -m 0755 deploy/oci/bin/* /usr/local/bin/
+install -m 0644 -o root -g root "$stage"/units/wt-*.service "$stage"/units/wt-*.timer /etc/systemd/system/
+install -m 0644 -o root -g root "$stage"/deploy/oci/systemd/* /etc/systemd/system/
+install -m 0755 -o root -g root "$stage"/deploy/oci/bin/* /usr/local/bin/
+printf '%s\n' "$sha" > "$installed_commit"                       # the floor for the next install, as soon as the
+chmod 0644 "$installed_commit"                                    # helpers are in: a later failure can't leave it older
 
 # The Webull key holder's code: only the tree the owner names (wt-webull-code, just installed with the helpers).
 webull_rc=0
 if [[ -n "$webull_tree" ]]; then
-  /usr/local/bin/wt-webull-code install "$root/src/wt/webull" "$webull_tree" || webull_rc=$?
+  /usr/local/bin/wt-webull-code install "$stage/src/wt/webull" "$webull_tree" || webull_rc=$?
 elif [[ -d /opt/wt-webull/wt/webull ]]; then
   echo "Webull key holder code left as installed (tree sha256 $(/usr/local/bin/wt-webull-code hash /opt/wt-webull/wt/webull));"
   echo "  to change it, hash the merged commit on your Mac (runbook) and run: sudo wt-install-units --webull-tree <sha256>"
@@ -61,7 +89,7 @@ fi
 printf '%s\n' "${new[@]}" > "$list"
 systemctl daemon-reload
 systemctl enable chrony-wait.service 2>/dev/null || true      # time-sync.target then really waits for the clock
-for t in var/units/wt-*.timer; do systemctl enable --now "$(basename "$t")"; done
+for t in "$stage"/units/wt-*.timer; do systemctl enable --now "$(basename "$t")"; done
 if grep -q '^RESTIC_REPOSITORY=' /run/wt-secrets/env 2>/dev/null; then
   systemctl enable --now wt-backup.timer wt-restore-test.timer
 else
@@ -75,7 +103,7 @@ elif (cd / && runuser -u wt-webull -- /usr/bin/python3 -I -S -B -c "import sys; 
 else
   echo "wt-webull cannot load /opt/wt-webull (not installed, or broken): Webull timer left as it was" >&2
 fi
-as_wt .venv/bin/python -m wt.ops.units fingerprint --root "$root" > /etc/wt/installed.sha256
+pinned fingerprint --root "$stage" --install-root "$root" > /etc/wt/installed.sha256
 chmod 0644 /etc/wt/installed.sha256
 systemctl list-timers 'wt-*' --no-pager
 exit "$webull_rc"

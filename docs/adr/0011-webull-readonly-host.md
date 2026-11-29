@@ -61,12 +61,22 @@ Residual risk and known limits:
 
 - **Root on the host** can read the key and run any code with it; so can anyone who controls the owner's SSH
   session or the cloud account's console.
-- **A compromised `wt` account, or a compromised package in `wt`'s venv (it runs as `wt`), is root-equivalent** at
-  the owner's next `sudo wt-install-units`: root installs files `wt` controls, the helpers from the checkout
-  (`deploy/oci/bin`, `wt-webull-code` among them, run by root) and the units `wt` renders (`var/units`). The
-  controls above defend against a bad merge and the unattended deploy changing the key holder's code, and against
-  that code drifting unnoticed; they do not defend against `wt` itself or anything running as `wt`. A possible follow-up: owner-verified hashes for every file
-  `wt-install-units` installs, as `--webull-tree` does for the Webull code.
+- **Closed 2026-11-29: `wt` was root-equivalent at the owner's next `sudo wt-install-units`.** Root used to install
+  files `wt` controls: the helpers from the checkout (`deploy/oci/bin`, run by root) and the units `wt` rendered
+  (`var/units`). Now `wt-install-source` fetches the deployed commit from GitHub's `main` into a root-owned folder,
+  the units are rendered there by the system `python3 -I -S` (the standard library only), and every unit, helper and
+  the fingerprint come from that folder. The checkout only names the commit.
+  - A commit without `wt-install-source` (from before this change) is refused, and a commit that does not descend
+    from the last one installed (`/etc/wt/installed-commit`) is refused unless the owner passes `--allow-older` for a
+    deliberate rollback: `wt` cannot name an old commit to bring back an installer that trusted it.
+  - The Webull code is taken from the same pinned folder, still gated by the owner's tree hash.
+  - The fetch is anonymous first; `GH_TOKEN` is only a fallback. `wt` can read that token, so it must be read-only
+    (contents: read): with push or merge rights `wt` could put a commit of its own on `main`.
+  - Trust rests on GitHub's protected `main` and the host's view of github.com.
+  - Bootstrap: the installer in `/usr/local/bin` before this change is the one that trusted `wt`, so the owner
+    installs the two new scripts once from GitHub directly (the release's notes give the command and the sha256
+    to compare), then runs `sudo wt-install-units`. Anything `wt` could have planted before that is not undone by
+    this change.
 - The key cannot be narrowed: Webull Australia documents no read-only key. Resetting it in Webull (the runbook's
   cutover and rollback) is the remedy if the host is ever suspected.
 
