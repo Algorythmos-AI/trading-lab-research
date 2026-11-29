@@ -419,3 +419,32 @@ def test_the_clone_trades_only_with_its_own_account():
     # No fallback: the shared pair alone never reaches an order path (three-accounts rule, paper-accounts.md).
     assert keys({k: v for k, v in both.items() if "CLONE" not in k}) is None
     assert keys({"APCA_CLONE_KEY_ID": "c"}) is None
+
+
+# ---------------------------------------------------------------- the day's order count (audit 2026-11-28, J)
+def test_an_order_the_guard_refuses_before_it_leaves_is_not_counted(tmp_path):
+    b, oms, _ = make(tmp_path, kill=True)
+    p = plan()
+    oms.enter(p)
+    assert p.state == "rejected" and b.placed == [] and (p.seq, p.held_back) == (1, 1)
+    (back,) = PlanStore(tmp_path / "plans").load_all()
+    assert back.seq - back.held_back == 0                       # saved: a restart counts it the same way
+
+
+def test_an_order_the_broker_refuses_still_counts(tmp_path):
+    b, oms, _, p = opened(tmp_path)
+    b.refuse_stops = True
+    oms.protect(p, 25, 50, try_stop=True)
+    assert p.broker_stop == "refused" and p.held_back == 0 and p.seq == 3   # entry, refused stop, target
+
+
+def test_a_plan_saved_before_the_count_existed_loads_with_none_held_back(tmp_path):
+    store = PlanStore(tmp_path / "plans")
+    p = plan()
+    p.seq = 2
+    store.save(p)
+    raw = json.loads(store.path(p.trade_id).read_text())
+    raw.pop("held_back")
+    store.path(p.trade_id).write_text(json.dumps(raw))
+    (back,) = store.load_all()
+    assert (back.seq, back.held_back) == (2, 0)
