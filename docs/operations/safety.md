@@ -19,6 +19,11 @@ On a host with `WT_ROLE=shadow`, Gap Hunter, the options clone (and the retired 
 holds is still read and its exits are still worked out, but no exit order can leave: manage such a position by hand.
 The host runs `WT_ROLE=primary` (checked 2026-11-25), where none of this applies.
 
+On a primary host (`WT_HOST=systemd`) Gap Hunter and the options clone each enter only while they hold their own
+primary lease (`wt-leases/paper-s`, `wt-leases/paper-o`; `src/wt/ops/lease.py`, `runner_s.py`, `runner_o.py`
+`take_lease`), so two hosts can never both enter for one desk. Refused means entries off and exits managed
+([backups-and-lease.md](../runbooks/backups-and-lease.md)).
+
 `MODE`, `LIVE_TRADING_ENABLED` and any live key belong to the owner alone ([AGENTS.md](../../AGENTS.md), rule 1).
 
 ## 2. Kill switches: the root file and one file per desk
