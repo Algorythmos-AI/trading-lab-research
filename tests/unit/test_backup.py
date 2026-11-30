@@ -202,3 +202,30 @@ def test_a_good_anchor_clears_an_earlier_anchor_alert(paths, monkeypatch):
     a.fire("anchor", "Daily evidence anchor failed", "anchor write answered HTTP 409", 3)
     assert backup.nightly(a, weekly=False, client=Anchors(), today=dt.date(2026, 10, 20)) == 0
     assert "anchor" not in a.firing()
+
+
+def test_a_repaired_chain_clears_its_alert_so_the_next_break_pages_again(paths, monkeypatch):
+    fwd, jr, tmp, box, a = paths
+    monkeypatch.setattr(backup, "restic", lambda *args, timeout=3600: SimpleNamespace(returncode=0, stdout="", stderr=""))
+    flag = tmp / "evidence" / "chain-broken"
+
+    def broken() -> None:
+        chained(fwd, 3)
+        lines = fwd.read_bytes().split(b"\n")
+        lines[1] = lines[1].replace(b'"i": 1', b'"i": 9')
+        fwd.write_bytes(b"\n".join(lines))
+
+    def pages() -> int:
+        return sum("chain broken" in m["title"] for m in box)
+    broken()
+    backup.nightly(a, weekly=False, client=Anchors())
+    assert pages() == 1 and flag.exists()
+    chained(fwd, 3)                                    # the owner repairs the ledger ...
+    backup.nightly(a, weekly=False, client=Anchors())
+    assert "evidence:chain" in a.firing()              # ... but entries stay off while the flag is there
+    flag.unlink()                                      # the runbook's last step
+    backup.nightly(a, weekly=False, client=Anchors())
+    assert "evidence:chain" not in a.firing() and any("chain restored" in m["title"] for m in box)
+    broken()                                           # a second, real break
+    backup.nightly(a, weekly=False, client=Anchors())
+    assert pages() == 2 and flag.exists()
