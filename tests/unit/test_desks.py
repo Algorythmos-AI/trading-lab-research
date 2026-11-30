@@ -283,3 +283,18 @@ def test_a_job_that_starts_during_a_deploy_waits_instead_of_refusing(monkeypatch
         pass
     t.join()
     assert not refused and started and started[0] - t0 >= 0.3      # it waited for the deploy, then ran
+
+
+def test_a_moved_desk_s_chain_alert_is_never_cleared_here(paths, monkeypatch):  # noqa: F811
+    """This host no longer checks a moved desk's ledgers, so it never says they verify again."""
+    fwd, jr, tmp, box, a = paths
+    c = crypto_desk(tmp, monkeypatch)
+    chained(fwd, 2)
+    chained(jr, 2)
+    a.fire("crypto:evidence-chain", "Evidence chain broken: crypto entries off", "x", 4)
+    desks.moved_marker(c).write_text("moved to its own repository\n")
+    monkeypatch.setattr(backup, "restic", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())
+    monkeypatch.setattr(backup.hc, "ping", lambda *a, **k: True)
+    backup.nightly(a, weekly=False, client=type("C", (), {"configured": False})(), today=dt.date(2026, 10, 20))
+    assert "crypto:evidence-chain" in a.firing()
+    assert not any("restored" in m["title"] for m in box)
