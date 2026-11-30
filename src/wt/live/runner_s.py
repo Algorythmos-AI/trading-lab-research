@@ -126,6 +126,8 @@ KEY_ID, KEY_SECRET = "APCA_S_KEY_ID", "APCA_S_SECRET_KEY"
 RISK_PCT = 1.0                  # of the virtual account's equity, per trade (DEC-0066 section 3)
 DAY_STOP_LOSERS = 3             # entries stop for the day after this many losers in a row ...
 DAY_STOP_R = -2.0               # ... or at this much realised R
+EXIT_PRICE_WAIT_S = 300.0       # a closed trade whose sells cannot be read is read again this long before its exit
+                                # price is estimated (at the stop) and booked
 MAX_OPEN_POSITIONS = 1          # until the order manager can protect several plans
 SKEW_MAX_S = 2.0
 SETTLE_S = 5.0                  # a minute bar is read this long after its minute ended
@@ -276,6 +278,8 @@ def day_state(rows: list[dict[str, Any]], day: dt.date) -> tuple[int, float, int
         seen.add(tid)
         x = r.get("R")
         x = float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else -1.0
+        if r.get("exit_price_estimated"):
+            x = -1.0                        # its R is the stop's, not the trade's: counted as the running desk does
         n, total = n + 1, total + x
         run = run + 1 if x < 0 else 0
     return run, total, n
@@ -904,6 +908,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
     va.roll(day)
     losers, realised, closed_n = day_state(rows, day)
     journaled = {str(r.get("trade_id")) for r in rows if r.get("event") == "trade_closed"}
+    unpriced: dict[str, tuple[dt.datetime, TradePlan]] = {}   # closed plans whose exit price is still being read
     account_unsaved = False
 
     # ---- plans ----
@@ -951,17 +956,29 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             return None
         return [q[0], q[1]] if q else None
 
-    def book(p: TradePlan, trade_day: dt.date) -> None:
-        """Book a closed plan into the virtual account and the journal, once each, in that order."""
+    def book(p: TradePlan, trade_day: dt.date, wait: bool = True) -> None:
+        """Book a closed plan into the virtual account and the journal, once each, in that order. A plan whose sells
+        cannot be read yet waits (`unpriced`, read again each poll) up to EXIT_PRICE_WAIT_S; then, or with
+        wait=False (the session's end), its exit is estimated at the stop."""
         nonlocal losers, realised, closed_n, account_unsaved
         if p.state != "closed" or p.recorded or not p.filled_qty:
+            unpriced.pop(p.trade_id, None)
             return
         px = p.exit_fill_price
         if px is None:
             try:
                 px = p.exit_fill_price = oms.exit_fill(p)
-            except Exception:  # noqa: BLE001 — retried on the next poll
+            except Exception:  # noqa: BLE001 — read again on the next poll while the wait lasts
                 px = None
+        if px is None and wait and p.trade_id not in journaled:
+            since = unpriced.get(p.trade_id, (max(clock(), open_dt), p))[0]   # the wait runs from the open at earliest
+            if (clock() - since).total_seconds() < EXIT_PRICE_WAIT_S:
+                if p.trade_id not in unpriced:
+                    log("exit_price_pending", trade_id=p.trade_id, symbol=p.symbol, wait_s=EXIT_PRICE_WAIT_S)
+                unpriced[p.trade_id] = (since, p)
+                return
+        waited = unpriced.pop(p.trade_id, None)
+        waited_s = round(max((clock() - waited[0]).total_seconds(), 0.0), 1) if waited else None
         estimated = px is None
         # R is measured against the stop the trade entered with, wherever the exit has moved it since
         stop0 = p.initial_stop if isinstance(p, MultiPlan) else p.stop
@@ -994,7 +1011,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 if so is not None and so.filled_qty and so.avg_fill_price and so.stop_price:
                     more = {**more, "stop_fill": so.avg_fill_price, "stop_price": so.stop_price}
             if log("trade_closed", day=trade_day, trial=own, symbol=p.symbol,
-                   entry=entry, exit=px, exit_price_estimated=estimated, stop=stop0, qty=p.filled_qty, R=r_mult,
+                   entry=entry, exit=px, exit_price_estimated=estimated, exit_price_waited_s=waited_s, stop=stop0,
+                   qty=p.filled_qty, R=r_mult,
                    reason=p.exit_reason, trade_id=p.trade_id, origin=p.origin,
                    booked=attributed and priced and va_ok,
                    virtual=asdict(va) if va_ok else None, **more):
@@ -1252,8 +1270,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                            f"Armed with new entries off for {page.count(len(off))} reason(s). Exits are still "
                            "managed. The session's journal (refuse_to_arm) names each reason.", 4)
 
-    def close_out(p: TradePlan) -> None:
-        book(p, dt.date.fromisoformat(p.date))
+    def close_out(p: TradePlan, wait: bool = True) -> None:
+        book(p, dt.date.fromisoformat(p.date), wait)
 
     def finish(p: TradePlan, when: dt.datetime) -> None:
         """The day's plan reached a terminal state: book it and move its name on."""
@@ -1342,6 +1360,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         stop_why = day_stopped(losers, realised)
         if stop_why:
             out.append(f"day_stop:{stop_why}")
+        if unpriced:                                   # DEC-0083: a closed trade not booked yet; its cash and its
+            out.append("exit_unpriced")                # count toward the day stop are not known
         if va.trades_by_day.get(day.isoformat(), 0) >= guard.limits.max_entries_per_day:
             out.append("max_entries_per_day")
         if store.broken:
@@ -1989,6 +2009,11 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 held[:] = [h for h in held if h.active]
             except Exception as e:  # noqa: BLE001
                 log("held_error", error=repr(e)[:300])
+            try:
+                for _, w in list(unpriced.values()):          # a closed trade whose sells could not be read yet
+                    close_out(w)
+            except Exception as e:  # noqa: BLE001 — a booking that raises never costs the poll its exits
+                log("book_error", error=repr(e)[:300])
             # ---- bars ----
             if gap and not gap_selected:
                 gap_select()                                   # at the first poll of the session: the pool is 09:25's
@@ -2101,9 +2126,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             cancelled = oms.cancel_resting(sym)                # flat: no order may outlive the session
             if cancelled:
                 log("cancelled_resting_after_close", symbol=sym, orders=cancelled)
-        for p in [plan, *held, *made]:
+        for p in [plan, *held, *made, *(w for _, w in list(unpriced.values()))]:
             if p is not None:
-                close_out(p)
+                close_out(p, wait=False)                      # the session is over: nothing reads them again
         if not long_left:                                     # verified: an earlier session's page is over
             pager.resolve("paper-s:not-flat", "Sleeve S: no long position after the close",
                           "The account held no long position after the close.")
