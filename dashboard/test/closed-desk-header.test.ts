@@ -4,7 +4,7 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 const nav = vi.hoisted(() => ({ pathname: "/crypto" }));
-vi.mock("next/navigation", () => ({ usePathname: () => nav.pathname }));
+vi.mock("next/navigation", () => ({ usePathname: () => nav.pathname, useRouter: () => ({ prefetch: () => {} }) }));
 
 const { DeskFreshnessPill } = await import("@/components/client/freshness-pill");
 const { NavTabs } = await import("@/components/client/nav-tabs");
