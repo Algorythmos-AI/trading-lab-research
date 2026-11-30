@@ -1,0 +1,1114 @@
+{
+  "version": 1,
+  "jobs": [
+    {
+      "name": "routine",
+      "unit": "wt-routine",
+      "desk": "stocks",
+      "trading": true,
+      "what": "SPEC-0001 pre-market dry run; waits in-process until 07:55 ET",
+      "cadence": "Mon-Fri 07:30 New York",
+      "et": "Mon..Fri 07:30",
+      "calendars": [],
+      "deadline_min": null,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "paper-s",
+      "unit": "wt-paper-s",
+      "desk": "stocks",
+      "trading": true,
+      "what": "Sleeve S paper session (stock desk); scans from the open, flat by the close",
+      "cadence": "Mon-Fri 08:30 New York",
+      "et": "Mon..Fri 08:30",
+      "calendars": [],
+      "deadline_min": null,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "forward",
+      "unit": "wt-forward",
+      "desk": "stocks",
+      "trading": true,
+      "what": "Nightly forward test of the frozen candidates, 20 min after the close",
+      "cadence": "Mon-Fri 12:40 New York",
+      "et": "Mon..Fri 12:40",
+      "calendars": [],
+      "deadline_min": 90,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "weekly",
+      "unit": "wt-weekly",
+      "desk": "stocks",
+      "trading": true,
+      "what": "Weekly scorecard after Friday's forward test (waits for the forward lock)",
+      "cadence": "Fri 20:00 New York",
+      "et": "Fri 20:00",
+      "calendars": [],
+      "deadline_min": 30,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "dashboard",
+      "unit": "wt-dashboard",
+      "desk": "stocks",
+      "trading": false,
+      "what": "Collect status, sanitize, publish to the dashboard: every 5 minutes in the US session, every 15 otherwise",
+      "cadence": "every 5 min in the US session, 15 otherwise",
+      "et": null,
+      "calendars": [
+        "Mon..Fri 07..17:03/5:00 America/New_York",
+        "*:03/15:00 UTC"
+      ],
+      "deadline_min": 6,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "paper-o",
+      "unit": "wt-paper-o",
+      "desk": "options",
+      "trading": true,
+      "what": "Options clone paper session; arms 09:25 ET, flat by 15:10, ends after the close",
+      "cadence": "Mon-Fri 09:00 New York",
+      "et": "Mon..Fri 09:00",
+      "calendars": [],
+      "deadline_min": null,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "options-live",
+      "unit": "wt-options-live",
+      "desk": "stocks",
+      "trading": false,
+      "what": "Publish the options paper account's open positions, read only: every 5 minutes in the US session, every 15 otherwise",
+      "cadence": "every 5 min in the US session, 15 otherwise",
+      "et": null,
+      "calendars": [
+        "Mon..Fri 09..16:04/5:00 America/New_York",
+        "*:04/15:00 UTC"
+      ],
+      "deadline_min": 4,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "gap-hunter-publish",
+      "unit": "wt-gap-hunter-publish",
+      "desk": "stocks",
+      "trading": false,
+      "what": "Publish Gap Hunter's live state: every minute in the US session, every 15 otherwise",
+      "cadence": "every 1 min in the US session, 15 otherwise",
+      "et": null,
+      "calendars": [
+        "Mon..Fri 08:30/1:30 America/New_York",
+        "Mon..Fri 09..15:00/1:30 America/New_York",
+        "Mon..Fri 16:00..15:30 America/New_York",
+        "*:05/15:30 UTC"
+      ],
+      "deadline_min": 2,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "deploy-notify",
+      "unit": "wt-deploy-notify",
+      "desk": "stocks",
+      "trading": false,
+      "what": "Tell the owner when a deploy is ready (main ahead, green, gate open); it never deploys",
+      "cadence": "every 30 min",
+      "et": null,
+      "calendars": [
+        "*:20/30:00 UTC"
+      ],
+      "deadline_min": 5,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "deploy-auto",
+      "unit": "wt-deploy-auto",
+      "desk": "stocks",
+      "trading": false,
+      "what": "Deploy the tip of main when the owner's own deploy would be accepted; dry without var/deploy/AUTO_ON",
+      "cadence": "hourly",
+      "et": null,
+      "calendars": [
+        "*:35:00 UTC"
+      ],
+      "deadline_min": 50,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "pipeline-check",
+      "unit": "wt-pipeline-check",
+      "desk": "options",
+      "trading": false,
+      "what": "Verify the radar, the options edition and its focus names against the tape: before the open and after the evening edition",
+      "cadence": "Mon-Fri 08:55 and 18:30 New York",
+      "et": null,
+      "calendars": [
+        "Mon..Fri 08:55:00 America/New_York",
+        "Mon..Fri 18:30:00 America/New_York"
+      ],
+      "deadline_min": 10,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "options-review",
+      "unit": "wt-options-review",
+      "desk": "options",
+      "trading": false,
+      "what": "Options clone nightly review: the day per name, each setup's figures and verdict so far",
+      "cadence": "Mon-Fri 16:30 New York",
+      "et": "Mon..Fri 16:30",
+      "calendars": [],
+      "deadline_min": 10,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "exp0037",
+      "unit": "wt-exp0037",
+      "desk": "options",
+      "trading": false,
+      "what": "EXP-0037: fetch and hash the session's replay inputs; run the one replay when its list closes",
+      "cadence": "Mon-Fri 17:15 New York",
+      "et": "Mon..Fri 17:15",
+      "calendars": [],
+      "deadline_min": 45,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "options-select",
+      "unit": "wt-options-select",
+      "desk": "options",
+      "trading": false,
+      "what": "Radar to Options selection (shadow): the Radar's candidates through the gate into Stage 1; publishes nothing",
+      "cadence": "Mon-Fri 06:45 New York",
+      "et": "Mon..Fri 06:45",
+      "calendars": [],
+      "deadline_min": 110,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "lab-tape",
+      "unit": "wt-lab-tape",
+      "desk": "options",
+      "trading": false,
+      "what": "Options lab tape: the focus names' option and stock quotes to the close, then prints and the upload",
+      "cadence": "Mon-Fri 09:15 New York",
+      "et": "Mon..Fri 09:15",
+      "calendars": [],
+      "deadline_min": 530,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "lab-archive-check",
+      "unit": "wt-lab-archive-check",
+      "desk": "options",
+      "trading": false,
+      "what": "Options lab: re-download random archived tape parts and compare their sha256",
+      "cadence": "Sat 11:00 New York",
+      "et": "Sat 11:00",
+      "calendars": [],
+      "deadline_min": 20,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "econ-calendar",
+      "unit": "wt-econ-calendar",
+      "desk": "stocks",
+      "trading": false,
+      "what": "Read the economic release calendar (FRED, Fed, BLS, BEA) for the Calendar page and publish it",
+      "cadence": "Fri 21:30 New York",
+      "et": "Fri 21:30",
+      "calendars": [],
+      "deadline_min": 10,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "news-archive",
+      "unit": "wt-news-archive",
+      "desk": "stocks",
+      "trading": false,
+      "what": "Archive the finished days of Alpaca's news items and push them to the private archive repository",
+      "cadence": "Mon-Fri 20:45 New York",
+      "et": "Mon..Fri 20:45",
+      "calendars": [],
+      "deadline_min": 60,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "crypto",
+      "unit": "wt-crypto",
+      "desk": "crypto",
+      "trading": false,
+      "what": "",
+      "cadence": "never: the unit exits 0 and runs nothing",
+      "et": null,
+      "calendars": [],
+      "deadline_min": null,
+      "status": "retired",
+      "record": "DEC-0036"
+    },
+    {
+      "name": "crypto-challengers",
+      "unit": "wt-crypto-challengers",
+      "desk": "crypto",
+      "trading": false,
+      "what": "",
+      "cadence": "never: the unit exits 0 and runs nothing",
+      "et": null,
+      "calendars": [],
+      "deadline_min": null,
+      "status": "retired",
+      "record": "DEC-0036"
+    },
+    {
+      "name": "crypto-learn",
+      "unit": "wt-crypto-learn",
+      "desk": "crypto",
+      "trading": false,
+      "what": "",
+      "cadence": "never: the unit exits 0 and runs nothing",
+      "et": null,
+      "calendars": [],
+      "deadline_min": null,
+      "status": "retired",
+      "record": "DEC-0036"
+    },
+    {
+      "name": "dashboard-crypto",
+      "unit": "wt-dashboard-crypto",
+      "desk": "crypto",
+      "trading": false,
+      "what": "",
+      "cadence": "never: the unit exits 0 and runs nothing",
+      "et": null,
+      "calendars": [],
+      "deadline_min": null,
+      "status": "retired",
+      "record": "DEC-0036"
+    },
+    {
+      "name": "paper-b",
+      "unit": "wt-paper-b",
+      "desk": "stocks",
+      "trading": false,
+      "what": "",
+      "cadence": "never: the unit exits 0 and runs nothing",
+      "et": null,
+      "calendars": [],
+      "deadline_min": null,
+      "status": "archived",
+      "record": "DEC-0069"
+    }
+  ],
+  "units": [
+    {
+      "unit": "wt-alert@",
+      "description": "page the owner that %i failed",
+      "user": null,
+      "on_calendar": [],
+      "on_boot": false,
+      "on_success": null,
+      "timer": false
+    },
+    {
+      "unit": "wt-backup",
+      "description": "verify the evidence chains, back up to R2, anchor today's heads",
+      "user": "wt",
+      "on_calendar": [
+        "*-*-* 19:30 America/New_York"
+      ],
+      "on_boot": false,
+      "on_success": null,
+      "timer": true
+    },
+    {
+      "unit": "wt-boot-reconcile",
+      "description": "after a reboot, start the paper runners and forward if the boot fell inside their windows",
+      "user": null,
+      "on_calendar": [],
+      "on_boot": true,
+      "on_success": null,
+      "timer": false
+    },
+    {
+      "unit": "wt-restore-test",
+      "description": "restore the latest backup into a temp dir and verify it",
+      "user": "wt",
+      "on_calendar": [
+        "Sat 12:00 America/New_York"
+      ],
+      "on_boot": false,
+      "on_success": null,
+      "timer": true
+    },
+    {
+      "unit": "wt-secrets",
+      "description": "fetch secrets (OCI Vault, or /etc/wt/secrets.env) into tmpfs (once per boot)",
+      "user": null,
+      "on_calendar": [],
+      "on_boot": true,
+      "on_success": null,
+      "timer": true
+    },
+    {
+      "unit": "wt-tunnel",
+      "description": "Cloudflare tunnel for admin SSH (outbound only; no inbound port is ever opened)",
+      "user": "cloudflared",
+      "on_calendar": [],
+      "on_boot": false,
+      "on_success": null,
+      "timer": false
+    },
+    {
+      "unit": "wt-webull-publish",
+      "description": "send the Trades page's journal from what wt-webull-pull read (ADR 0011)",
+      "user": "wt",
+      "on_calendar": [],
+      "on_boot": false,
+      "on_success": null,
+      "timer": false
+    },
+    {
+      "unit": "wt-webull-pull",
+      "description": "read the owner's Webull account, read only (ADR 0011)",
+      "user": "wt-webull",
+      "on_calendar": [
+        "Mon..Fri *-*-* 09..16:00/2 America/New_York",
+        "*-*-* 17:40 America/New_York"
+      ],
+      "on_boot": false,
+      "on_success": "wt-webull-publish.service",
+      "timer": true
+    }
+  ],
+  "routines": [
+    {
+      "days": "Mon..Fri",
+      "feed": "options-edition",
+      "id": "options-levels",
+      "kind": "options",
+      "name": "Options levels, after close",
+      "reads": [
+        "IBKR daily and hourly bars",
+        "IBKR implied volatility"
+      ],
+      "source": "routine",
+      "status": "active",
+      "times": [
+        "21:52"
+      ],
+      "verified": true,
+      "writes": "The options edition and the next session's four focus names",
+      "zone": "UTC"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": "pre-open",
+      "id": "options-focus",
+      "kind": "options",
+      "name": "Options focus, pre-open",
+      "reads": [
+        "IBKR last prices"
+      ],
+      "source": "routine",
+      "status": "active",
+      "times": [
+        "08:50"
+      ],
+      "verified": true,
+      "writes": "The edition's focus block",
+      "zone": "America/New_York"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": null,
+      "id": "radar-build",
+      "kind": "radar-run",
+      "name": "Radar build",
+      "reads": [
+        "Public pre-market sources",
+        "IBKR lists"
+      ],
+      "source": "routine",
+      "status": "active",
+      "times": [
+        "05:30"
+      ],
+      "verified": true,
+      "writes": "The radar outbox file and its run beacons",
+      "zone": "America/New_York"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": null,
+      "id": "radar-catch-up",
+      "kind": null,
+      "name": "Radar catch-up",
+      "reads": [
+        "Public pre-market sources"
+      ],
+      "source": "routine",
+      "status": "active",
+      "times": [],
+      "verified": false,
+      "writes": "The radar outbox file, when the build left none",
+      "zone": "America/New_York"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": "radar",
+      "id": "radar-send",
+      "kind": "radar",
+      "name": "Radar edition",
+      "reads": [
+        "The radar outbox file"
+      ],
+      "source": "routine",
+      "status": "active",
+      "times": [
+        "11:12"
+      ],
+      "verified": true,
+      "writes": "The radar edition",
+      "zone": "UTC"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": "journal",
+      "id": "webull-live",
+      "kind": "journal",
+      "name": "Webull trades, live",
+      "reads": [
+        "Webull Australia",
+        "read only"
+      ],
+      "source": "routine",
+      "status": "active",
+      "times": [
+        "09:24",
+        "10:24",
+        "11:24",
+        "12:24",
+        "13:24",
+        "14:24",
+        "15:24"
+      ],
+      "verified": true,
+      "writes": "The trade journal",
+      "zone": "America/New_York"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": "journal",
+      "id": "webull-after-close",
+      "kind": "journal",
+      "name": "Webull trades, after close",
+      "reads": [
+        "Webull Australia",
+        "read only"
+      ],
+      "source": "routine",
+      "status": "active",
+      "times": [
+        "21:38"
+      ],
+      "verified": false,
+      "writes": "The trade journal",
+      "zone": "UTC"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": null,
+      "id": "release-pr",
+      "kind": null,
+      "name": "Release PR",
+      "reads": [
+        "GitHub"
+      ],
+      "source": "routine",
+      "status": "active",
+      "times": [
+        "16:20"
+      ],
+      "verified": true,
+      "writes": "The integration to main release pull request",
+      "zone": "America/New_York"
+    },
+    {
+      "days": "Sat",
+      "feed": null,
+      "id": "weekly-supervisor",
+      "kind": null,
+      "name": "Weekly supervisor report",
+      "reads": [
+        "The repository"
+      ],
+      "source": "routine",
+      "status": "unknown",
+      "times": [
+        "13:30"
+      ],
+      "verified": true,
+      "writes": "A reply in its thread",
+      "zone": "UTC"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": null,
+      "id": "daily-review",
+      "kind": null,
+      "name": "Trading Lab daily review",
+      "reads": [
+        "GitHub",
+        "The repository",
+        "The site's logs"
+      ],
+      "source": "routine",
+      "status": "active",
+      "times": [
+        "16:45"
+      ],
+      "verified": true,
+      "writes": "Nothing; a reply in its thread",
+      "zone": "America/New_York"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": "ledger-morning",
+      "id": "ledger-morning",
+      "kind": "ledger",
+      "name": "Card ledger, morning",
+      "reads": [
+        "The options edition"
+      ],
+      "source": "sender",
+      "status": "active",
+      "times": [
+        "09:11"
+      ],
+      "verified": false,
+      "writes": "The focus card ledger, saved before the open",
+      "zone": "America/New_York"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": "ledger-afternoon",
+      "id": "ledger-afternoon",
+      "kind": "ledger",
+      "name": "Card ledger, after close",
+      "reads": [
+        "The options edition",
+        "Market data"
+      ],
+      "source": "sender",
+      "status": "active",
+      "times": [
+        "16:21"
+      ],
+      "verified": false,
+      "writes": "The focus card ledger, scored after the close",
+      "zone": "America/New_York"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": "funnel",
+      "id": "funnel",
+      "kind": "funnel",
+      "name": "Selection funnel evidence",
+      "reads": [
+        "The options edition"
+      ],
+      "source": "sender",
+      "status": "active",
+      "times": [
+        "22:30"
+      ],
+      "verified": false,
+      "writes": "The selection funnel's health document",
+      "zone": "UTC"
+    },
+    {
+      "days": "Mon..Fri",
+      "feed": "radar-desk",
+      "id": "radar-desk",
+      "kind": "radar-desk",
+      "name": "Radar desk file",
+      "reads": [
+        "The radar edition"
+      ],
+      "source": "sender",
+      "status": "active",
+      "times": [
+        "09:00"
+      ],
+      "verified": false,
+      "writes": "The Radar desk file, due by 09:15 New York",
+      "zone": "America/New_York"
+    }
+  ],
+  "workflows": [
+    {
+      "file": "ci.yml",
+      "name": "ci",
+      "jobs": [
+        "dashboard-gate",
+        "test"
+      ],
+      "triggers": [
+        "pull_request",
+        "push"
+      ]
+    },
+    {
+      "file": "dashboard.yml",
+      "name": "dashboard",
+      "jobs": [
+        "check",
+        "deploy",
+        "deploy-staging"
+      ],
+      "triggers": [
+        "pull_request",
+        "push",
+        "workflow_dispatch"
+      ]
+    },
+    {
+      "file": "infra.yml",
+      "name": "infra",
+      "jobs": [
+        "terraform"
+      ],
+      "triggers": [
+        "pull_request",
+        "push"
+      ]
+    },
+    {
+      "file": "registry.yml",
+      "name": "registry",
+      "jobs": [
+        "registry"
+      ],
+      "triggers": [
+        "push",
+        "workflow_dispatch"
+      ]
+    },
+    {
+      "file": "release.yml",
+      "name": "release",
+      "jobs": [
+        "release-source"
+      ],
+      "triggers": [
+        "pull_request"
+      ]
+    },
+    {
+      "file": "security.yml",
+      "name": "security",
+      "jobs": [
+        "dependencies",
+        "security"
+      ],
+      "triggers": [
+        "pull_request",
+        "push",
+        "schedule"
+      ]
+    }
+  ],
+  "required_checks": [
+    "test",
+    "dashboard-gate"
+  ],
+  "adrs": [
+    {
+      "id": "0001",
+      "file": "0001-vercel-dashboard.md",
+      "title": "Status dashboard on Vercel, fed by a signed push",
+      "status": "accepted 2026-09-29",
+      "now": "Holds. The push now comes from the GCP host (wt-dashboard unit), not the Mac (ADR 0010)"
+    },
+    {
+      "id": "0002",
+      "file": "0002-runtime-state-and-deploy-gate.md",
+      "title": "Runtime state outside git; a computed deploy gate",
+      "status": "accepted 2026-09-29",
+      "now": "Holds. Jobs run under systemd on the GCP host, not launchd on the Mac (ADR 0010); the gate is in src/wt/ops/window.py, the deploy in src/wt/ops/deploy.py"
+    },
+    {
+      "id": "0003",
+      "file": null,
+      "title": "Number not used",
+      "status": "—",
+      "now": "—"
+    },
+    {
+      "id": "0004",
+      "file": "0004-oci-trading-host.md",
+      "title": "Trading host on an OCI Always Free VM",
+      "status": "superseded by 0010 on 2026-10-24",
+      "now": "Never provisioned. Its helpers and units (deploy/oci/bin, deploy/oci/systemd) are what the GCP host runs; its Terraform is a rebuild path only"
+    },
+    {
+      "id": "0005",
+      "file": "0005-desks.md",
+      "title": "Desks",
+      "status": "accepted 2026-10-04, addenda 2026-10-24/25",
+      "now": "Holds for the stocks and options desks. The crypto desk is closed (DEC-0036) and its code deleted"
+    },
+    {
+      "id": "0006",
+      "file": "0006-external-desk.md",
+      "title": "An external desk on the status site",
+      "status": "accepted 2026-10-11",
+      "now": "Holds"
+    },
+    {
+      "id": "0007",
+      "file": "0007-deploy-notice.md",
+      "title": "The host says when a deploy is ready",
+      "status": "accepted 2026-10-12",
+      "now": "The notice holds (deploy-notify job). Its \"the owner still deploys\" part is superseded by 0008"
+    },
+    {
+      "id": "0008",
+      "file": "0008-automatic-deploy.md",
+      "title": "The host deploys itself, inside the same gate",
+      "status": "accepted 2026-10-13 (#215)",
+      "now": "Holds where the owner has created var/deploy/AUTO_ON (deploy-auto job)"
+    },
+    {
+      "id": "0009",
+      "file": "0009-integration-branch.md",
+      "title": "Work lands on integration; main is production",
+      "status": "accepted 2026-10-18 (#228, #233)",
+      "now": "Holds"
+    },
+    {
+      "id": "0010",
+      "file": "0010-gcp-trading-host.md",
+      "title": "The trading host is a GCP VM running the OCI host's helpers",
+      "status": "accepted 2026-10-24",
+      "now": "Holds. The VM was later resized beyond the free tier; see gcp-host.md"
+    },
+    {
+      "id": "0011",
+      "file": "0011-webull-readonly-host.md",
+      "title": "The owner's Webull account is read on the trading host, read only",
+      "status": "accepted 2026-11-15, amended 2026-11-16",
+      "now": "Holds"
+    }
+  ],
+  "runbooks": [
+    {
+      "group": "Stop trading, positions and latches",
+      "title": "Kill switch and flatten",
+      "file": "kill-and-flatten.md",
+      "when": "You want trading to stop now. Each desk has its own kill file (safety.md)"
+    },
+    {
+      "group": "Stop trading, positions and latches",
+      "title": "Not flat at the close",
+      "file": "not-flat-at-close.md",
+      "when": "ntfy priority 5 \"Paper B NOT FLAT at the close\" or \"Paper B is SHORT\"; a red banner. The QQQ rule's pages: its job is retired (DEC-0069)"
+    },
+    {
+      "group": "Stop trading, positions and latches",
+      "title": "Position and session alerts",
+      "file": "position-alerts.md",
+      "when": "ntfy \"adopted a position\", \"outside strategy B's mandate\", \"clock check failed\", \"close unknown\", \"exits only\""
+    },
+    {
+      "group": "Stop trading, positions and latches",
+      "title": "Loss latch reset",
+      "file": "latch-reset.md",
+      "when": "ntfy priority 5 \"loss limit latched\"; entries stay off"
+    },
+    {
+      "group": "Stop trading, positions and latches",
+      "title": "Paper accounts",
+      "file": "paper-accounts.md",
+      "when": "Which of the three paper accounts a key pair reaches, what each is for, and their history"
+    },
+    {
+      "group": "Desks",
+      "title": "Gap Hunter live state",
+      "file": "gap-hunter-live.md",
+      "when": "The Gap Hunter page is late or empty; the gap-hunter-publish job (DEC-0078, proposed)"
+    },
+    {
+      "group": "Desks",
+      "title": "Options clone",
+      "file": "options-clone.md",
+      "when": "ntfy \"Options clone ...\": entered, exited, latched, feed unfit, exit not filled, NOT FLAT, FLATTEN REQUIRED"
+    },
+    {
+      "group": "Desks",
+      "title": "Options desk: paper positions",
+      "file": "options-positions.md",
+      "when": "The Paper positions pane is absent or says it is old; setting up the second paper account"
+    },
+    {
+      "group": "Desks",
+      "title": "Paper options page: the trade history",
+      "file": "paper-options.md",
+      "when": "The Paper page has no history, says it is old, or a total looks wrong; how hand-placed trades are matched"
+    },
+    {
+      "group": "Desks",
+      "title": "Options lab tape",
+      "file": "lab-tape.md",
+      "when": "The lab's recorder: what it records, the probe, the owner's setup steps, a session's manifest, a stop, an upload that failed, the off switch"
+    },
+    {
+      "group": "Desks",
+      "title": "Radar → Options shadow",
+      "file": "options-select.md",
+      "when": "The 06:45 shadow selection (DEC-0070): what it writes, the owner's setup steps, a clean session, a replay, the off switch"
+    },
+    {
+      "group": "Desks",
+      "title": "Radar skill edits",
+      "file": "radar-skill-edits.md",
+      "when": "The owner's edits to the cloud Radar skill for the Options pipeline: options lists only, earnings rows in the hold, what admits a name"
+    },
+    {
+      "group": "Desks",
+      "title": "The board's stock feed",
+      "file": "board-feed.md",
+      "when": "The owner's board on SIP (DEC-0050, DEC-0064: IEX is paused), checking it"
+    },
+    {
+      "group": "Desks",
+      "title": "Feed agreement, IEX against SIP",
+      "file": "feed-agreement.md",
+      "when": "Paused by DEC-0064 (SIP only); kept for the record and for the way back"
+    },
+    {
+      "group": "Desks",
+      "title": "Keys and feeds",
+      "file": "keys-and-feeds.md",
+      "when": "The Alpaca plan changed or lapsed, a tool answers 401, or a new market-data request is being added"
+    },
+    {
+      "group": "Desks",
+      "title": "News archive",
+      "file": "news-archive.md",
+      "when": "You need past news items, an archive run printed FAILED, or Alpaca changed its news provider again (the private trading-news-archive repository)"
+    },
+    {
+      "group": "Desks",
+      "title": "Engine identity check over logged sessions",
+      "file": "engine-identity-sessions.md",
+      "when": "A release changes the engine label: run the last 10 logged sessions through the old and the new engine first"
+    },
+    {
+      "group": "Desks",
+      "title": "EXP-0034's one read",
+      "file": "exp0034-read.md",
+      "when": "EXP-0034 has 100 scored breaks in group a, or its close date has come"
+    },
+    {
+      "group": "The host",
+      "title": "The GCP host",
+      "file": "gcp-host.md",
+      "when": "Provisioning, secrets, resize or rebuild of trading-lab-host"
+    },
+    {
+      "group": "The host",
+      "title": "Rollback a deploy",
+      "file": "rollback.md",
+      "when": "The next night's jobs fail after a deploy"
+    },
+    {
+      "group": "The host",
+      "title": "Rotate secrets",
+      "file": "secret-rotation.md",
+      "when": "A secret may have leaked, or it's the scheduled rotation"
+    },
+    {
+      "group": "The host",
+      "title": "Dead-man's switches",
+      "file": "dead-man-switches.md",
+      "when": "A healthchecks.io page, or setting the checks up"
+    },
+    {
+      "group": "The host",
+      "title": "Backups, anchors, lease",
+      "file": "backups-and-lease.md",
+      "when": "\"Evidence chain broken\", a backup or anchor failed, or \"no primary lease\""
+    },
+    {
+      "group": "The host",
+      "title": "Disk nearly full",
+      "file": "disk-full.md",
+      "when": "ntfy priority 3 \"refused to run: free disk\"; the Operations page shows disk under the floor"
+    },
+    {
+      "group": "The host",
+      "title": "Webull, read only",
+      "file": "webull-readonly.md",
+      "when": "Moving the Webull key to the host, or the Webull pull job paged"
+    },
+    {
+      "group": "The host",
+      "title": "Cloud routines",
+      "file": "cloud-routines.md",
+      "when": "A feed is late, a routine replied in its thread, or you want to know what runs outside the host"
+    },
+    {
+      "group": "The dashboard",
+      "title": "Dashboard late or stopped",
+      "file": "dashboard-late.md",
+      "when": "ntfy \"Dashboard late\"; a grey or amber freshness pill"
+    },
+    {
+      "group": "The dashboard",
+      "title": "Dashboard deploys and the watchdog drill",
+      "file": "dashboard-deploy.md",
+      "when": "A dashboard deploy failed, or you want to prove paging works"
+    },
+    {
+      "group": "The dashboard",
+      "title": "Dashboard screenshots",
+      "file": "dashboard-screenshots.md",
+      "when": "The dashboard-gate check fails on a picture of the Options desk, or a change means to move something"
+    },
+    {
+      "group": "The repository",
+      "title": "Public-repository guards",
+      "file": "public-repo-guards.md",
+      "when": "CI fails at \"No restricted or runtime paths\"; ntfy \"Weekly evidence not published\" or \"Repository is not private\"; make status says repo visibility: ..."
+    },
+    {
+      "group": "The repository",
+      "title": "Ruleset emergency",
+      "file": "ruleset-emergency.md",
+      "when": "CI is down and a fix must land"
+    },
+    {
+      "group": "Historical",
+      "title": "The OCI trading host",
+      "file": "oci-host.md",
+      "when": "ADR 0004: never provisioned, superseded by ADR 0010. The GCP host runs its helpers and units; its Terraform is a rebuild path"
+    }
+  ],
+  "desks": {
+    "crypto": {
+      "state": "closed",
+      "since": "2026-10-24",
+      "record": "DEC-0036"
+    },
+    "hft": {
+      "state": "parked",
+      "since": "2026-10-14",
+      "record": "HFT-DEC-0005"
+    }
+  },
+  "site_crons": [
+    {
+      "path": "/api/cron/watchdog",
+      "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/cron/desk",
+      "schedule": "* 13-21 * * 1-5"
+    },
+    {
+      "path": "/api/cron/flow-baseline",
+      "schedule": "*/10 11-13 * * 1-5"
+    }
+  ],
+  "guards": [
+    {
+      "name": "paper lock",
+      "blocking": true
+    },
+    {
+      "name": "symbol allowlist",
+      "blocking": true
+    },
+    {
+      "name": "sell within long position",
+      "blocking": true
+    },
+    {
+      "name": "positive quantity",
+      "blocking": true
+    },
+    {
+      "name": "hard quantity cap",
+      "blocking": true
+    },
+    {
+      "name": "hard notional cap",
+      "blocking": true
+    },
+    {
+      "name": "kill switch off",
+      "blocking": true
+    },
+    {
+      "name": "loss latch clear",
+      "blocking": true
+    },
+    {
+      "name": "market open",
+      "blocking": true
+    },
+    {
+      "name": "entries per day",
+      "blocking": true
+    },
+    {
+      "name": "orders per day",
+      "blocking": true
+    },
+    {
+      "name": "no duplicate open order",
+      "blocking": true
+    },
+    {
+      "name": "flat before entry",
+      "blocking": true
+    },
+    {
+      "name": "quote age",
+      "blocking": false
+    },
+    {
+      "name": "spread",
+      "blocking": false
+    },
+    {
+      "name": "price collar",
+      "blocking": false
+    },
+    {
+      "name": "quote available",
+      "blocking": false
+    }
+  ]
+}

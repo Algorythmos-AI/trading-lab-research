@@ -59,6 +59,12 @@ replaced before its copy was made leaves a create-only `.lost.json` marker there
 
 ## What depends on what
 
+- **`config/cloud_routines.yaml`** holds the table above as data, with the senders from other repositories: the
+  zone, days and times of each, what it writes and which feed-watch row checks it. The Engineering page draws every
+  routine from it (through `make schema`, `dashboard/src/lib/engineering.gen.json`). Three tests keep the three in
+  step: `tests/unit/test_docs_truth.py` (the names in the table above are the config's, and each "When" cell names
+  its times), `dashboard/test/engineering-manifest.test.ts` (a routine's zone and times are its feed-watch row's,
+  and every feed-watch document is named by a routine) and the CI diff of the generated manifest.
 - **The feed watch** (`dashboard/src/lib/feed-watch.ts`, its table `FEEDS`) holds every routine above that publishes
   a document, with the schedule and zone in this table: the options edition (21:52 UTC), the pre-open refresh
   (08:50 New York, due by 09:05), the journal (the hourly live runs and 21:38 UTC), the radar (11:12 UTC), the two

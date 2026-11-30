@@ -632,32 +632,14 @@ def _systemd_jobs(ctx: Ctx, jobs_cfg: list[dict]) -> dict[str, dict]:
     return out
 
 
-_STEP = re.compile(r"/(\d+):\d\d")
-_FIXED = re.compile(r"^(?P<days>\S+) (?P<h>\d\d):(?P<m>\d\d):00 America/New_York$")
-
-
 def _cadence(job: Any, now: dt.datetime) -> str:
     """When a job runs, in words, for people: the next Sydney fire of a clock job with its New York slot, or the
-    rhythm of an interval job read from its systemd calendars."""
-    days = lambda spec: spec.replace("..", "-")                                       # noqa: E731
+    rhythm of an interval job read from its systemd calendars (wt.ops.schedule.cadence)."""
+    from wt.ops.schedule import cadence
     nxt = job.fires_et(now, 8)
     if nxt:
-        spec, hm = job.et.split()
-        return f"{nxt[0].astimezone(SYD):%a %H:%M} Sydney ({days(spec)} {hm} New York)"
-    cals = list(job.calendars) or ([job.calendar] if job.calendar else [])
-    fixed = [m for c in cals if (m := _FIXED.match(c))]
-    if fixed and len(fixed) == len(cals):
-        times = " and ".join(f"{m['h']}:{m['m']}" for m in fixed)
-        return f"{days(fixed[0]['days'])} {times} New York"
-    steps = sorted({int(m) for c in cals for m in _STEP.findall(c)})
-    if len(steps) >= 2:
-        return f"every {steps[0]} min in the US session, {steps[-1]} otherwise"
-    if len(steps) == 1:
-        return f"every {steps[0]} min"
-    if job.interval_s:
-        n = job.interval_s // 60
-        return "hourly" if n == 60 else f"every {n} min"
-    return "on demand"
+        return f"{nxt[0].astimezone(SYD):%a %H:%M} Sydney ({cadence(job)})"
+    return cadence(job)
 
 
 def host_jobs(cfg_jobs: list[dict], kind: str, now: dt.datetime, overlay: list[dict] | None = None) -> list[dict]:
