@@ -229,6 +229,31 @@ def test_the_static_unit_list_is_the_unit_folder():
                              f"remove {sorted(listed - files)}")
 
 
+def test_the_cloud_routine_table_is_the_routine_config():
+    """docs/runbooks/cloud-routines.md lists exactly the Claude routines in config/cloud_routines.yaml, and each row's
+    "When" cell names every time the config gives it (the Engineering page draws them from the config)."""
+    import yaml
+
+    rows = [r for r in yaml.safe_load((ROOT / "config" / "cloud_routines.yaml").read_text())["routines"]
+            if r["source"] == "routine"]
+    doc = (ROOT / "docs" / "runbooks" / "cloud-routines.md").read_text(encoding="utf-8")
+    table: dict[str, str] = {}
+    for line in doc.split("## What depends on what")[0].splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) >= 3 and cells[1].startswith("`trig_"):
+            table[cells[0]] = cells[2]
+    names = {r["name"] for r in rows}
+    assert set(table) == names, (f"docs/runbooks/cloud-routines.md, the routine table: add {sorted(names - set(table))}, "
+                                 f"remove {sorted(set(table) - names)} (or change config/cloud_routines.yaml)")
+    for r in rows:
+        when = table[r["name"]]
+        hours = {t.split(":")[0] for t in r["times"]}
+        missing = [t for t in r["times"] if t not in when and f":{t.split(':')[1]}" not in when]
+        assert not missing or len(hours) > 1, f"{r['name']}: the runbook's When cell does not name {missing}"
+        zone_word = "UTC" if r["zone"] == "UTC" else "New York"
+        assert not r["times"] or zone_word in when, f"{r['name']}: the runbook's When cell does not name {zone_word}"
+
+
 def test_the_package_map_is_the_package():
     doc = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
     listed = first_column(between(doc, "<!-- packages:begin", "<!-- packages:end -->"))

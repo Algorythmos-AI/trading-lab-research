@@ -22,6 +22,8 @@
 //                                                                 Radar routine's run beacon is built to it)
 //   src/lib/registry.schema.json -> src/lib/registry.types.ts   (root type RegistryIndex; owned here; the CI builder
 //                                                                 scripts/build_registry.py is tested against it)
+//   src/lib/engineering.schema.json -> src/lib/engineering.types.ts (root type EngineeringManifest; written with
+//                                                                 engineering.gen.json by scripts/gen_engineering_manifest.py)
 //   src/lib/hft.schema.json      -> src/lib/hft.types.ts        (root type HftSnapshot; vendored from hft-lab and
 //                                                                 pinned by hft.contract.lock.json, not by Python)
 // Run with `pnpm gen:types` after `make schema` changes a schema. The output is committed.
@@ -67,6 +69,7 @@ for (const [file, out, name, options = {}] of [
   ["funnel.schema.json", "funnel.types.ts", "FunnelDoc", { maxItems: -1 }],
   ["radar-desk.schema.json", "radar-desk.types.ts", "RadarDeskDoc", { maxItems: -1 }],
   ["radar-run.schema.json", "radar-run.types.ts", "RadarRunDoc"],
+  ["engineering.schema.json", "engineering.types.ts", "EngineeringManifest", { maxItems: -1 }],
   // Its lists are capped at 8 to 40 items; without this each would be typed as a union of every tuple length.
   ["hft.schema.json", "hft.types.ts", "HftSnapshot", { maxItems: -1 }],
 ]) {
