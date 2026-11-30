@@ -1,0 +1,183 @@
+# Everything that writes into the site, or acts on the repository, from outside the trading host.
+#
+# One row per scheduled sender. scripts/gen_engineering_manifest.py reads this file into the Engineering page's
+# manifest (dashboard/src/lib/engineering.gen.json), and two tests hold it to the rest of the repository:
+#   * tests/unit/test_docs_truth.py: the routine names here are the rows of the table in docs/runbooks/cloud-routines.md;
+#   * dashboard/test/engineering-manifest.test.ts: a row with `feed` has the same zone and times as that row of the
+#     feed watch (dashboard/src/lib/feed-watch.ts, FEEDS), which is what pages.
+# A change of a routine's schedule changes this file, the runbook and FEEDS in the same pull request.
+#
+# Fields
+#   id        stable id (kebab case)
+#   name      as the runbook's table names it
+#   source    routine: a Claude routine of this project (listed in the runbook's table)
+#             sender:  a routine that belongs to another repository and sends to this site
+#   zone      America/New_York or UTC: the zone the routine's own schedule is written in
+#   days      Mon..Fri, Sat, ... (OnCalendar style)
+#   times     HH:MM in `zone`; empty when the times are not recorded here
+#   writes    what it produces, in plain words
+#   kind      the ingest document kind it sends, when it sends one
+#   feed      the feed watch row (FEEDS id) that checks it arrives, when one does
+#   reads     where it reads from (plain words; no account number, no URL)
+#   status    active | unknown (not confirmed enabled) | paused | retired
+#   verified  false when the schedule or its zone could not be checked from this repository
+routines:
+  - id: options-levels
+    name: Options levels, after close
+    source: routine
+    zone: UTC
+    days: Mon..Fri
+    times: ["21:52"]
+    writes: The options edition and the next session's four focus names
+    kind: options
+    feed: options-edition
+    reads: [IBKR daily and hourly bars, IBKR implied volatility]
+    status: active
+    verified: true
+  - id: options-focus
+    name: Options focus, pre-open
+    source: routine
+    zone: America/New_York
+    days: Mon..Fri
+    times: ["08:50"]
+    writes: The edition's focus block
+    kind: options
+    feed: pre-open
+    reads: [IBKR last prices]
+    status: active
+    verified: true
+  - id: radar-build
+    name: Radar build
+    source: routine
+    zone: America/New_York
+    days: Mon..Fri
+    times: ["05:30"]
+    writes: The radar outbox file and its run beacons
+    kind: radar-run
+    reads: [Public pre-market sources, IBKR lists]
+    status: active
+    verified: true
+  - id: radar-catch-up
+    name: Radar catch-up
+    source: routine
+    zone: America/New_York
+    days: Mon..Fri
+    times: []
+    writes: The radar outbox file, when the build left none
+    reads: [Public pre-market sources]
+    status: active
+    verified: false
+  - id: radar-send
+    name: Radar edition
+    source: routine
+    zone: UTC
+    days: Mon..Fri
+    times: ["11:12"]
+    writes: The radar edition
+    kind: radar
+    feed: radar
+    reads: [The radar outbox file]
+    status: active
+    verified: true
+  - id: webull-live
+    name: Webull trades, live
+    source: routine
+    zone: America/New_York
+    days: Mon..Fri
+    times: ["09:24", "10:24", "11:24", "12:24", "13:24", "14:24", "15:24"]
+    writes: The trade journal
+    kind: journal
+    feed: journal
+    reads: [Webull Australia, read only]
+    status: active
+    verified: true
+  - id: webull-after-close
+    name: Webull trades, after close
+    source: routine
+    zone: UTC
+    days: Mon..Fri
+    times: ["21:38"]
+    writes: The trade journal
+    kind: journal
+    feed: journal
+    reads: [Webull Australia, read only]
+    status: active
+    verified: false
+  - id: release-pr
+    name: Release PR
+    source: routine
+    zone: America/New_York
+    days: Mon..Fri
+    times: ["16:20"]
+    writes: The integration to main release pull request
+    reads: [GitHub]
+    status: active
+    verified: true
+  - id: weekly-supervisor
+    name: Weekly supervisor report
+    source: routine
+    zone: UTC
+    days: Sat
+    times: ["13:30"]
+    writes: A reply in its thread
+    reads: [The repository]
+    status: unknown
+    verified: true
+  - id: daily-review
+    name: Trading Lab daily review
+    source: routine
+    zone: America/New_York
+    days: Mon..Fri
+    times: ["16:45"]
+    writes: Nothing; a reply in its thread
+    reads: [GitHub, The repository, The site's logs]
+    status: active
+    verified: true
+  - id: ledger-morning
+    name: Card ledger, morning
+    source: sender
+    zone: America/New_York
+    days: Mon..Fri
+    times: ["09:11"]
+    writes: The focus card ledger, saved before the open
+    kind: ledger
+    feed: ledger-morning
+    reads: [The options edition]
+    status: active
+    verified: false
+  - id: ledger-afternoon
+    name: Card ledger, after close
+    source: sender
+    zone: America/New_York
+    days: Mon..Fri
+    times: ["16:21"]
+    writes: The focus card ledger, scored after the close
+    kind: ledger
+    feed: ledger-afternoon
+    reads: [The options edition, Market data]
+    status: active
+    verified: false
+  - id: funnel
+    name: Selection funnel evidence
+    source: sender
+    zone: UTC
+    days: Mon..Fri
+    times: ["22:30"]
+    writes: The selection funnel's health document
+    kind: funnel
+    feed: funnel
+    reads: [The options edition]
+    status: active
+    verified: false
+  - id: radar-desk
+    name: Radar desk file
+    source: sender
+    zone: America/New_York
+    days: Mon..Fri
+    times: ["09:00"]
+    writes: The Radar desk file, due by 09:15 New York
+    kind: radar-desk
+    feed: radar-desk
+    reads: [The radar edition]
+    status: active
+    verified: false

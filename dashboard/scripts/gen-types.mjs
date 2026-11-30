@@ -22,6 +22,8 @@
 //                                                                 Radar routine's run beacon is built to it)
 //   src/lib/registry.schema.json -> src/lib/registry.types.ts   (root type RegistryIndex; owned here; the CI builder
 //                                                                 scripts/build_registry.py is tested against it)
+//   src/lib/engineering.schema.json -> src/lib/engineering.types.ts (root type EngineeringManifest; written with
+//                                                                 engineering.gen.json by scripts/gen_engineering_manifest.py)
 //   src/lib/hft.schema.json      -> src/lib/hft.types.ts        (root type HftSnapshot; vendored from hft-lab and
 //                                                                 pinned by hft.contract.lock.json, not by Python)
 // Run with `pnpm gen:types` after `make schema` changes a schema. The output is committed.
@@ -29,14 +31,14 @@
 // snapshot.types.ts is inside the frozen signal code's import closure (scripts/gen-signal.mjs, signal-freeze.test.ts):
 // a new snapshot key typed there would move SIGNAL_CODE_HASH. Keys added to the snapshot after the freeze are typed
 // apart instead, in snapshot-extra.types.ts (root type SnapshotExtra), which nothing in that closure imports.
-//   POST_FREEZE_KEYS: gap_hunter (Gap Hunter's block, 2026-11-20).
+//   POST_FREEZE_KEYS: gap_hunter (Gap Hunter's block, 2026-11-20), ci (the CI lanes, 2026-11-30).
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "json-schema-to-typescript";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const POST_FREEZE_KEYS = ["gap_hunter"];
+const POST_FREEZE_KEYS = ["gap_hunter", "ci"];
 
 /** The snapshot schema split in two: the frozen part, and the keys added after the freeze. */
 function splitSnapshot(schema) {
@@ -67,6 +69,7 @@ for (const [file, out, name, options = {}] of [
   ["funnel.schema.json", "funnel.types.ts", "FunnelDoc", { maxItems: -1 }],
   ["radar-desk.schema.json", "radar-desk.types.ts", "RadarDeskDoc", { maxItems: -1 }],
   ["radar-run.schema.json", "radar-run.types.ts", "RadarRunDoc"],
+  ["engineering.schema.json", "engineering.types.ts", "EngineeringManifest", { maxItems: -1 }],
   // Its lists are capped at 8 to 40 items; without this each would be typed as a union of every tuple length.
   ["hft.schema.json", "hft.types.ts", "HftSnapshot", { maxItems: -1 }],
 ]) {

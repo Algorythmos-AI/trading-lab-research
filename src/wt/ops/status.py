@@ -632,32 +632,14 @@ def _systemd_jobs(ctx: Ctx, jobs_cfg: list[dict]) -> dict[str, dict]:
     return out
 
 
-_STEP = re.compile(r"/(\d+):\d\d")
-_FIXED = re.compile(r"^(?P<days>\S+) (?P<h>\d\d):(?P<m>\d\d):00 America/New_York$")
-
-
 def _cadence(job: Any, now: dt.datetime) -> str:
     """When a job runs, in words, for people: the next Sydney fire of a clock job with its New York slot, or the
-    rhythm of an interval job read from its systemd calendars."""
-    days = lambda spec: spec.replace("..", "-")                                       # noqa: E731
+    rhythm of an interval job read from its systemd calendars (wt.ops.schedule.cadence)."""
+    from wt.ops.schedule import cadence
     nxt = job.fires_et(now, 8)
     if nxt:
-        spec, hm = job.et.split()
-        return f"{nxt[0].astimezone(SYD):%a %H:%M} Sydney ({days(spec)} {hm} New York)"
-    cals = list(job.calendars) or ([job.calendar] if job.calendar else [])
-    fixed = [m for c in cals if (m := _FIXED.match(c))]
-    if fixed and len(fixed) == len(cals):
-        times = " and ".join(f"{m['h']}:{m['m']}" for m in fixed)
-        return f"{days(fixed[0]['days'])} {times} New York"
-    steps = sorted({int(m) for c in cals for m in _STEP.findall(c)})
-    if len(steps) >= 2:
-        return f"every {steps[0]} min in the US session, {steps[-1]} otherwise"
-    if len(steps) == 1:
-        return f"every {steps[0]} min"
-    if job.interval_s:
-        n = job.interval_s // 60
-        return "hourly" if n == 60 else f"every {n} min"
-    return "on demand"
+        return f"{nxt[0].astimezone(SYD):%a %H:%M} Sydney ({cadence(job)})"
+    return cadence(job)
 
 
 def host_jobs(cfg_jobs: list[dict], kind: str, now: dt.datetime, overlay: list[dict] | None = None) -> list[dict]:
@@ -765,6 +747,45 @@ def _milestone_key(title: str) -> str:
     return m.group(1) if m else (title or "?")
 
 
+# The CI lanes the Engineering page shows: each workflow on the branches it runs for. One `gh run list` per lane, so a
+# busy branch can never push another's newest run out of a shared window (the old 12-run list lost ci on main).
+# tests/unit/test_ci_lanes.py holds this to .github/workflows: a new workflow must be added here.
+CI_LANES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("ci.yml", ("main", "integration")),
+    ("dashboard.yml", ("main", "integration")),
+    ("registry.yml", ("main", "integration")),
+    ("release.yml", ("integration",)),
+    ("security.yml", ("main",)),
+    ("infra.yml", ("main",)),
+)
+
+
+def ci_lanes(ctx: Ctx, repo: str) -> list[dict]:
+    """The newest run of each (workflow, branch) in CI_LANES. A lane whose read fails says so (error) and the others
+    are kept: one refused query never blanks the panel. ``status`` and ``conclusion`` stay apart, so a run still
+    going reads as running, not as a result."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(lane: tuple[str, str]) -> dict:
+        wf, branch = lane
+        row: dict = {"file": wf, "branch": branch, "workflow": None, "status": None, "conclusion": None,
+                     "created": None, "error": False}
+        try:
+            runs = ctx.gh_json(["run", "list", "-R", repo, "--workflow", wf, "--branch", branch, "--limit", "1",
+                                "--json", "workflowName,status,conclusion,createdAt"], 15) or []
+        except SourceError:
+            return {**row, "error": True}
+        if runs:
+            r = runs[0]
+            row.update(workflow=r.get("workflowName"), status=r.get("status") or None,
+                       conclusion=r.get("conclusion") or None, created=r.get("createdAt"))
+        return row
+
+    lanes = [(wf, b) for wf, branches in CI_LANES for b in branches]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(one, lanes))
+
+
 def src_org(ctx: Ctx) -> dict:
     repo = ctx.cfg["repos"]["org"]
     try:
@@ -823,7 +844,8 @@ def src_org(ctx: Ctx) -> dict:
             "open_items": open_items, "releases": rel,
             "runs": [{"workflow": r.get("workflowName"), "conclusion": r.get("conclusion") or r.get("status"),
                       "created": r.get("createdAt"), "branch": r.get("headBranch")} for r in runs],
-            "required_checks": "required_status_checks" in rule_types, "rule_types": rule_types}
+            "required_checks": "required_status_checks" in rule_types, "rule_types": rule_types,
+            "ci_lanes": ci_lanes(ctx, ci_repo)}
 
 
 def src_repos(ctx: Ctx) -> dict:

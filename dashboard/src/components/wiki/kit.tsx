@@ -139,10 +139,27 @@ const ARROW_TONES = ["neutral", "good", "info", "warn", "bad"] as const;
 type ArrowTone = (typeof ARROW_TONES)[number];
 const ARROW_VAR: Record<ArrowTone, string> = { ...TONE_VAR, neutral: "var(--muted-foreground)" };
 
-/** An SVG canvas with one arrowhead marker per tone. `id` must be unique on the page. */
-export function Diagram({ id, w, h, label, children }: { id: string; w: number; h: number; label: string; children: React.ReactNode }) {
+/**
+ * An SVG canvas with one arrowhead marker per tone. `id` must be unique on the page. A picture is one image to a
+ * screen reader; one whose boxes are links (`interactive`) is a labelled group, so the links stay reachable.
+ */
+export function Diagram({
+  id,
+  w,
+  h,
+  label,
+  interactive,
+  children,
+}: {
+  id: string;
+  w: number;
+  h: number;
+  label: string;
+  interactive?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={label} className="block h-auto w-full">
+    <svg viewBox={`0 0 ${w} ${h}`} role={interactive ? "group" : "img"} aria-label={label} className="block h-auto w-full">
       <defs>
         {ARROW_TONES.map((t) => (
           <marker key={t} id={`${id}-ah-${t}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">

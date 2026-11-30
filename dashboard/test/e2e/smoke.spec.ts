@@ -470,32 +470,44 @@ test("the stocks Engineering wiki shows the shared Lab platform", async ({ page 
   await page.goto("/engineering");
   await expect(page.getByRole("heading", { level: 2, name: "Lab platform" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Is the data fresh?", exact: true })).toBeAttached();
-  for (const name of ["How a change ships", "Recent check runs", "What leaves the host", "The trading host"]) {
+  for (const name of ["How a change ships", "Recent check runs", "What leaves the host", "The trading host", "Trading Lab repositories"]) {
     await expect(page.getByRole("heading", { name, exact: true })).toBeAttached();
   }
   await expect(page.getByRole("img", { name: /^How a change ships\./ })).toBeAttached();
   await expect(page.getByRole("img", { name: /^Recent check runs: security/ })).toBeAttached();
 });
 
-test("the stocks wiki draws the desk from the snapshot and the stored feeds", async ({ page }) => {
+test("the Engineering page draws the lab from the manifest and the live documents", async ({ page }) => {
   await page.goto("/engineering");
-  for (const name of ["At a glance", "Where the data comes from", "Is the data fresh?", "A trading day", "The paper robot's safety", "Research gates", "Runbooks and decisions"]) {
+  for (const name of [
+    "At a glance",
+    "How it is wired",
+    "Is the data fresh?",
+    "A trading day",
+    "Everything that runs, and when",
+    "The robots' safety",
+    "Research gates",
+    "Runbooks and decisions",
+  ]) {
     await expect(page.getByRole("heading", { name, exact: true })).toBeAttached();
   }
-  // The fixture's kill switch is on and its routine's last run failed: the glance and the guard say so.
-  const glance = page.getByRole("list", { name: "The stocks desk at a glance" });
+  // The fixture's kill switch is on and its routine's last run failed: the headline, the glance and the guard say so.
+  await expect(page.getByRole("status").filter({ hasText: "Kill switch on" })).toHaveCount(1);
+  const glance = page.getByRole("list", { name: "The lab at a glance" });
   await expect(glance).toContainText("Kill switch on");
   await expect(glance).toContainText("needs a look: routine");
-  await expect(glance).toContainText("of 5 on time");
-  await expect(page.getByRole("img", { name: /^Where the Stocks site's data comes from\..*routine \(last run failed\)/ })).toBeAttached();
-  // Every page's feed is listed with the page it lands on.
-  const feeds = page.getByRole("list", { name: "The Stocks site's data feeds" });
-  for (const name of ["Overview, Today, Operations", "Options", "Radar", "Trades"]) {
-    await expect(feeds.getByRole("link", { name, exact: true }).first()).toBeVisible();
-  }
-  await expect(page.getByRole("img", { name: /^A trading day in New York time, 05:00 to 18:30/ })).toBeAttached();
+  await expect(glance).toContainText("on time");
+  // The map and the schedule are generated: every host job is a box that links to its row.
+  await expect(page.getByRole("group", { name: /^How the lab is wired: .*paper-s.*paper-o/ })).toBeAttached();
+  await expect(page.locator('a[href="#job-paper-s"]')).toContainText("paper-s");
+  await expect(page.locator("tr#job-paper-s")).toBeAttached();
+  await expect(page.locator("tr#routine-radar-send")).toBeAttached();
+  await expect(page.locator("tr#job-paper-b")).toHaveCount(0);
+  await expect(page.getByRole("img", { name: /^A trading day in New York, / })).toBeAttached();
   await expect(page.getByRole("img", { name: /^Order safety\..*Kill switch on/ })).toBeAttached();
   await expect(page.getByRole("img", { name: /^Research gates: K0 .* G1 .*failed/ })).toBeAttached();
+  // No other project is named.
+  await expect(page.getByText(/quantdesk/i)).toHaveCount(0);
 });
 
 // ---- the HFT desk (ADR 0006) ----------------------------------------------------------------------------------------

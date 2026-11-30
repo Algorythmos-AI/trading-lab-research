@@ -199,6 +199,9 @@ ALLOW: dict[str, Any] = {
                           "stop": N, "target": N, "pnl": N, "r": N, "reason": S, "held_min": N, "estimated": B,
                           "origin": S}],
               "days": [{"date": S, "pnl": N, "r": N, "trades": I}]},
+    # ---- CI: the newest run of each workflow on each branch it runs for (wt.ops.status.CI_LANES) ----
+    "ci": {"lanes": [{"file": S, "workflow": S, "branch": S, "status": S, "conclusion": S, "created": S,
+                      "error": B}]},
     # ---- Gap Hunter, the stock robot (HYP-0071): counts, dates and R only, never a symbol ----
     "gap_hunter": {"enabled": B, "kill": B, "latched": B, "sessions": I, "last_session": S, "trades": I,
                    "total_r": N, "mean_r": N, "open": I,
@@ -447,6 +450,8 @@ def from_docs(docs: dict[str, Any], private_ids: set[str] | None = None) -> dict
             ops[part] = {**ops[part], "log": _log(ops[part].get("log"))}
     if isinstance(ops.get("paper"), dict):
         ops["paper"] = _paper(ops["paper"])
+    platform = dict(docs.get("platform") or {})
+    lanes = platform.pop("ci_lanes", None)          # its own top-level key: `platform` is in the frozen signal types
     sources = meta.get("sources") if isinstance(meta.get("sources"), dict) else {}
     sources = {k: ({**v, "error": codeify(v.get("error"))} if isinstance(v, dict) else v) for k, v in sources.items()}
     return {
@@ -455,7 +460,7 @@ def from_docs(docs: dict[str, Any], private_ids: set[str] | None = None) -> dict
                       "duration_s": meta.get("duration_s"), "sources": sources},
         "market": ov.get("market") or ops.get("market"), "dst": meta.get("dst"),
         "overview": ov, "research": {**rs, "lessons_count": len(rs.get("lessons") or [])}, "spec": sp,
-        "platform": docs.get("platform", {}), "ops": ops,
+        "platform": platform, "ops": ops, "ci": {"lanes": lanes} if isinstance(lanes, list) else None,
         "history": {"timeline": hist.get("timeline"), "legacy": hist.get("legacy")},
     }
 

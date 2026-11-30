@@ -1,6 +1,6 @@
 // The Stocks wiki's feeds and the host's code: whether each page's data arrived on time, and when the host needs a deploy.
 import { describe, expect, it } from "vitest";
-import { hostCode, stocksFeeds, type FeedInputs } from "@/components/wiki/stocks";
+import { hostCode } from "@/components/wiki/stocks";
 import { afterRunFresh, everyFresh, journalFresh, lastWeekdayUtc, utcToNy } from "@/lib/wiki";
 import type { Snapshot } from "@/lib/types";
 
@@ -42,42 +42,6 @@ describe("feed clocks", () => {
     expect(utcToNy(21 * 60 + 52, new Date("2026-10-19T12:00:00Z"))).toBe(17 * 60 + 52);
     expect(utcToNy(21 * 60 + 52, new Date("2026-11-09T12:00:00Z"))).toBe(16 * 60 + 52);
     expect(utcToNy(10 * 60 + 30, new Date("2026-10-19T12:00:00Z"))).toBe(6 * 60 + 30);
-  });
-});
-
-describe("stocksFeeds", () => {
-  const now = new Date("2026-10-17T23:52:00Z"); // Saturday 10:52 Sydney, Friday's evening in New York is over
-  const inputs = (over: Partial<FeedInputs> = {}): FeedInputs => ({
-    snapshot: { status: "ok", snapshot: { as_of: "2026-10-17T23:48:00Z" } as Snapshot, etag: null, source: "blob" },
-    positions: { status: "missing" },
-    levels: { status: "ok", edition: { session: "2026-10-19", as_of: "2026-10-16T22:10:00Z" } as never, source: "blob" },
-    radar: { status: "ok", edition: { edition_date: "2026-10-16", as_of: "2026-10-16T11:13:00Z" } as never, source: "blob" },
-    journal: { status: "ok", doc: { as_of: "2026-10-16T21:45:00Z" } as never, source: "blob" },
-    ...over,
-  });
-
-  it("reads every feed on a weekend as on time when the last runs landed", () => {
-    const feeds = stocksFeeds(inputs(), now);
-    expect(feeds.map((f) => [f.key, f.state])).toEqual([
-      ["snapshot", "fresh"],
-      ["positions", "missing"],
-      ["levels", "fresh"],
-      ["radar", "fresh"],
-      ["journal", "fresh"],
-    ]);
-    expect(feeds.find((f) => f.key === "levels")?.when).toBe("17:52 after each session");
-  });
-
-  it("calls a feed late once its next run should have landed, and unreadable on a storage error", () => {
-    const monday = new Date("2026-10-19T14:00:00Z"); // 10:00 New York, a session has started
-    const feeds = stocksFeeds(inputs({ levels: { status: "ok", edition: { session: "2026-10-16", as_of: "2026-10-15T22:10:00Z" } as never, source: "blob" }, positions: { status: "error" } }), monday);
-    const state = Object.fromEntries(feeds.map((f) => [f.key, f.state]));
-    expect(state).toMatchObject({ snapshot: "late", positions: "error", levels: "late", radar: "late" });
-  });
-
-  it("does not call a weeks-old radar on time just because it is the weekend", () => {
-    const old = { status: "ok", edition: { edition_date: "2026-09-21", as_of: "2026-09-21T09:00:00Z" } as never, source: "blob" } as const;
-    expect(stocksFeeds(inputs({ radar: old }), now).find((f) => f.key === "radar")?.state).toBe("late");
   });
 });
 

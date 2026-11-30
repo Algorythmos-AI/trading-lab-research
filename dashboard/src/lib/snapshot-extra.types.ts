@@ -109,4 +109,20 @@ export interface SnapshotExtra {
       done?: string | null;
     } | null;
   } | null;
+  ci?: {
+    /**
+     * @maxItems 2000
+     */
+    lanes?:
+      | ({
+          file?: string | null;
+          workflow?: string | null;
+          branch?: string | null;
+          status?: string | null;
+          conclusion?: string | null;
+          created?: string | null;
+          error?: boolean | null;
+        } | null)[]
+      | null;
+  } | null;
 }
