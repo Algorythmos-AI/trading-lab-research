@@ -1,11 +1,11 @@
-// The Lab platform: what both desks stand on, drawn once and shown on both Engineering wikis. Live parts come from
-// the stocks snapshot (it carries the repo's CI runs and the host's deploy record); the rest is written here.
+// The Lab platform: what every desk stands on. Live parts come from the snapshot (the CI runs, the host's deploy
+// record) and GitHub (the repositories); names of checks and workflows come from the manifest.
 import { Empty } from "@/components/empty";
 import { KeyValues } from "@/components/kv";
 import { Meter } from "@/components/meter";
 import { StatusBadge } from "@/components/status";
 import { num, shortSha, sydney, txt } from "@/lib/format";
-import { humanize } from "@/lib/labels";
+import type { EngineeringManifest } from "@/lib/engineering.types";
 import type { LabRepo, ReposView } from "@/lib/repos-github";
 import { list, type Snapshot } from "@/lib/types";
 import { ciLanes, diskTone, hostTone, laneTone, stampIso, TONE_VAR, type Lane } from "@/lib/wiki";
@@ -23,16 +23,16 @@ export const LAB_PLATFORM_TOC: TocGroup = {
 };
 
 /** The shared section. `s` is the stocks snapshot, or null when it is missing. */
-export function LabPlatform({ s, repos, now }: { s: Snapshot | null; repos: ReposView; now: Date }) {
+export function LabPlatform({ s, repos, now, manifest }: { s: Snapshot | null; repos: ReposView; now: Date; manifest: EngineeringManifest }) {
   const lanes = ciLanes(s?.platform?.runs);
   return (
     <>
       <WikiPart
         id="lab-platform"
         title="Lab platform"
-        intro="Shared by every desk the lab runs: the road every change takes, what is allowed to leave the host, and the machine the jobs run on."
+        intro="What the whole lab stands on: the road every change takes, what is allowed to leave the host, the machine the jobs run on, and the repositories."
       />
-      <ShipSection s={s} lanes={lanes} />
+      <ShipSection s={s} lanes={lanes} manifest={manifest} />
       <RunsSection lanes={lanes} />
       <PublishSection />
       <HostSection s={s} />
@@ -100,37 +100,46 @@ function ReposSection({ view, now }: { view: ReposView; now: Date }) {
   );
 }
 
-function ShipSection({ s, lanes }: { s: Snapshot | null; lanes: Lane[] }) {
+function ShipSection({ s, lanes, manifest }: { s: Snapshot | null; lanes: Lane[]; manifest: EngineeringManifest }) {
   const id = "dg-ship";
   const required = s?.platform?.required_checks;
-  const ci = laneTone(lanes, "ci");
+  const checks = manifest.required_checks;
+  const ciFile = manifest.workflows.find((w) => w.name === "ci");
+  const release = manifest.workflows.find((w) => w.name === "release");
+  const dashboard = manifest.workflows.find((w) => w.name === "dashboard");
+  const ciMain = laneTone(lanes, "ci");
   const site = laneTone(lanes, "dashboard");
   const host = hostTone({ behind: s?.ops?.deployed?.behind, smoke_ok: s?.deploy?.smoke_ok });
-  const label = `How a change ships. A branch gets a pull request; the ci workflow runs tests, the ML job and the dashboard gate (last run on main: ${humanize(lanes.find((l) => l.workflow === "ci")?.latestMain?.conclusion ?? "none in the snapshot")}); it is squash-merged to main. Main deploys the site through the dashboard workflow straight away, and reaches the trading host only through the gated deploy (host: ${host.word}).`;
+  const autoDeploy = manifest.jobs.some((j) => j.name === "deploy-auto" && j.status === "active");
+  const zoneH = 34 + checks.length * 34;
+  const label = `How a change ships. A branch gets a pull request into integration; the ${ciFile?.name ?? "ci"} workflow runs the required checks (${checks.join(", ")}); it is squash-merged to integration, which deploys the staging site with test data. A release pull request from integration to main passes ${release?.jobs.join(", ") ?? "its checks"} and is merged by the owner with a merge commit. Main deploys the site through the ${dashboard?.name ?? "dashboard"} workflow, and reaches the trading host only through the gated deploy${autoDeploy ? ", which the host can run itself where the owner switched it on" : ""} (host: ${host.word}).`;
   return (
     <WikiSection
       id="ship"
       eyebrow="Lab platform"
       title="How a change ships"
-      lede="One road for every change, then two ways out of main: the site deploys itself, the trading host only when the gate is open."
+      lede="Work lands on integration first and reaches production only in a release the owner merges. Then two ways out of main: the site deploys itself, the trading host only when the gate is open."
     >
       <Figure
         caption={
           <>
-            <b className="text-foreground font-medium">The path every change takes.</b> Dots show the newest run of each workflow on
-            main and the host&apos;s last deploy; hover a dot for its words. The moving line is code on its way out.
+            <b className="text-foreground font-medium">The road every change takes.</b> The check names come from the workflows and the
+            branch rules; dots show the newest run on main and the host&apos;s last deploy. The moving line is code on its way out.
           </>
         }
       >
-        <Diagram id={id} w={960} h={330} label={label}>
-          <Node x={20} y={34} w={150} h={56} title="Branch" sub={["pre-commit hooks:", "gitleaks, ruff, actionlint"]} />
+        <Diagram id={id} w={960} h={Math.max(360, 230 + zoneH)} label={label}>
+          <T x={20} y={22} caps>
+            Every change
+          </T>
+          <Node x={20} y={34} w={140} h={56} title="Branch" sub={["from integration;", "pre-commit hooks"]} />
           <Node
-            x={200}
+            x={186}
             y={34}
-            w={160}
+            w={150}
             h={56}
             title="Pull request"
-            sub={required === true ? "required checks on" : required === false ? "required checks off" : "review, then checks"}
+            sub={required === true ? "required checks on" : required === false ? "required checks off" : "into integration"}
             dot={
               required === true
                 ? { tone: "good", title: "Required checks are on: a red check blocks the merge" }
@@ -139,73 +148,63 @@ function ShipSection({ s, lanes }: { s: Snapshot | null; lanes: Lane[] }) {
                   : undefined
             }
           />
-          <Zone x={380} y={14} w={270} h={146} label="ci workflow" />
-          <Dot cx={630} cy={30} tone={ci} title={`ci on main: ${lanes.find((l) => l.workflow === "ci")?.latestMain?.conclusion ?? "no run in the snapshot"}`} />
-          {[
-            ["test", "ruff, mypy, pytest"],
-            ["ml", "model code"],
-            ["dashboard-gate", "lint, tests, e2e"],
-          ].map(([t, what], i) => (
-            <g key={t}>
-              <Node x={392} y={40 + i * 38} w={246} h={30} title={t!} />
-              <T x={512} y={59 + i * 38} muted>
-                {what}
-              </T>
-            </g>
+          <Zone x={360} y={14} w={230} h={zoneH} label={`${ciFile?.name ?? "ci"} workflow · required`} />
+          <Dot cx={574} cy={30} tone={ciMain} title={`ci on main: ${lanes.find((l) => l.workflow === "ci")?.latestMain?.conclusion ?? "no run in the snapshot"}`} />
+          {checks.map((c, i) => (
+            <Node key={c} x={372} y={40 + i * 34} w={206} h={28} title={c} />
           ))}
-          <Node x={676} y={34} w={124} h={56} title="main" sub="squash-merge" tone="good" />
-          <Node x={830} y={34} w={110} h={56} title="security" sub={["weekly audits,", "CodeQL"]} dashed dot={{ tone: laneTone(lanes, "security"), title: "security workflow on main" }} />
-          <Edge diagram={id} d="M170 62 H200" />
-          <Edge diagram={id} d="M360 62 H380" />
-          <Edge diagram={id} d="M650 62 H676" tone="good" />
-          <Edge diagram={id} d="M830 62 H800" dash />
+          <Node x={614} y={34} w={150} h={56} title="integration" sub={["squash-merge;", "staging, test data"]} tone="info" />
+          <Node x={790} y={34} w={150} h={56} title="Release PR" sub={[`${release?.jobs.join(", ") ?? "release-source"} check`, "after the US close"]} dashed />
+          <Edge diagram={id} d="M160 62 H186" />
+          <Edge diagram={id} d="M336 62 H360" />
+          <Edge diagram={id} d="M590 62 H614" tone="good" />
+          <Edge diagram={id} d="M764 62 H790" />
 
-          <T x={20} y={214} caps>
-            The site · every merge touching dashboard/
+          <T x={20} y={zoneH + 60} caps>
+            Production
           </T>
-          <T x={20} y={232} muted>
-            safe to ship any time: it cannot trade
-          </T>
-          <T x={20} y={286} caps>
-            The trading host · only through the gate
-          </T>
-          <T x={20} y={304} muted>
-            never while a job runs or near the session
-          </T>
+          <Node x={790} y={zoneH + 72} w={150} h={56} title="main" sub={["the owner merges,", "merge commit"]} tone="good" />
+          <Edge diagram={id} d={`M865 90 V${zoneH + 72}`} />
           <Node
             x={470}
-            y={196}
+            y={zoneH + 72}
             w={200}
             h={52}
-            title="dashboard workflow"
+            title={`${dashboard?.name ?? "dashboard"} workflow`}
             sub="checks, build, deploy, health"
             tone="info"
             dot={{ tone: site, title: `dashboard workflow on main: ${lanes.find((l) => l.workflow === "dashboard")?.latestMain?.conclusion ?? "no run in the snapshot"}` }}
           />
-          <Node x={720} y={196} w={220} h={52} title="Vercel · this site" sub="health reports the new commit" />
-          <Node x={470} y={268} w={200} h={52} title="wt-deploy (gated)" sub="tag, fast-forward, smoke test" tone="warn" />
+          <Node x={220} y={zoneH + 72} w={200} h={52} title="Vercel · this site" sub="health reports the new commit" />
           <Node
-            x={720}
-            y={268}
-            w={220}
+            x={470}
+            y={zoneH + 148}
+            w={200}
             h={52}
-            title="Trading host"
-            sub={host.word}
-            dot={{ tone: host.tone, title: `Trading host: ${host.word}` }}
+            title={autoDeploy ? "wt-deploy, or deploy-auto" : "wt-deploy (gated)"}
+            sub="tag, fast-forward, smoke test"
+            tone="warn"
           />
-          <Edge diagram={id} d="M738 90 V170 H440 V294 H470" tone="info" flow />
-          <Edge diagram={id} d="M440 222 H470" tone="info" flow />
-          <Edge diagram={id} d="M670 222 H720" tone="info" flow />
-          <Edge diagram={id} d="M670 294 H720" tone="warn" />
-          <EdgeLabel x={590} y={166}>
-            every merge to main
+          <Node x={220} y={zoneH + 148} w={200} h={52} title="Trading host" sub={host.word} dot={{ tone: host.tone, title: `Trading host: ${host.word}` }} />
+          <Edge diagram={id} d={`M790 ${zoneH + 98} H670`} tone="info" flow />
+          <Edge diagram={id} d={`M470 ${zoneH + 98} H420`} tone="info" flow />
+          <Edge diagram={id} d={`M730 ${zoneH + 98} V${zoneH + 174} H670`} tone="warn" />
+          <Edge diagram={id} d={`M470 ${zoneH + 174} H420`} tone="warn" />
+          <EdgeLabel x={730} y={zoneH + 140}>
+            the gate
           </EdgeLabel>
+          <T x={20} y={zoneH + 230} muted>
+            The site is safe to ship any time: it cannot trade. The host changes only outside the trading window, never while a job
+          </T>
+          <T x={20} y={zoneH + 245} muted>
+            holds its lock, always with a tag to roll back to. A release that changes the host&apos;s units waits for the owner.
+          </T>
         </Diagram>
       </Figure>
-      <Why title="Why two ways out.">
-        The site only reads snapshots, so main deploys it straight away. The host runs the trading jobs, so its checkout
-        changes only through the gated deploy: outside the trading window, never while a job holds its lock, and always
-        with a tag to roll back to.
+      <Why title="Why integration first.">
+        A merge to main is a deploy: the site within minutes, the host within the hour where the automatic deploy is on. So work
+        lands on integration, where it is checked against test data on staging, and goes to production together in one release
+        that the owner merges after the US close (ADR 0009).
       </Why>
     </WikiSection>
   );
@@ -324,7 +323,7 @@ function PublishSection() {
       id="publish"
       eyebrow="Lab platform"
       title="What leaves the host"
-      lede="A snapshot is the only thing the host sends this site, and every field in it passes the same filters, for both desks."
+      lede="Everything the host sends this site is signed and checked against its schema on arrival. The status snapshot, the largest, also passes an allowlist and a leak check before it leaves."
     >
       <Figure
         caption={
@@ -385,7 +384,7 @@ function HostSection({ s }: { s: Snapshot | null }) {
       id="host"
       eyebrow="Lab platform"
       title="The trading host"
-      lede="The machine both desks' jobs run on, as its last snapshot reported it. The Operations page has the full detail."
+      lede="The machine every desk's jobs run on, as its last snapshot reported it. The Operations page has the full detail."
     >
       {!s ? (
         <Empty title="The stocks snapshot is missing, so the host has not reported" />

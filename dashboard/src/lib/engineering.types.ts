@@ -82,4 +82,5 @@ export interface EngineeringCron {
 export interface EngineeringGuard {
   name: string;
   blocking: boolean;
+  entry_only: boolean;
 }

@@ -67,6 +67,9 @@ def test_ci_decisions_runbooks_and_guards() -> None:
     guards = {g["name"]: g["blocking"] for g in m["guards"]}
     assert guards["paper lock"] and guards["kill switch off"] and guards["loss latch clear"]
     assert guards["spread"] is False
+    entry = {g["name"]: g["entry_only"] for g in m["guards"]}
+    assert not entry["paper lock"] and not entry["sell within long position"] and not entry["positive quantity"]
+    assert entry["kill switch off"] and entry["hard quantity cap"] and entry["flat before entry"] and entry["spread"]
 
 
 def test_it_names_no_other_project() -> None:

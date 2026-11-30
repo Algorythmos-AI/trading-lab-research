@@ -383,6 +383,7 @@
         "additionalProperties": false,
         "required": [
           "blocking",
+          "entry_only",
           "name"
         ],
         "properties": {
@@ -390,6 +391,9 @@
             "type": "string"
           },
           "blocking": {
+            "type": "boolean"
+          },
+          "entry_only": {
             "type": "boolean"
           }
         },
