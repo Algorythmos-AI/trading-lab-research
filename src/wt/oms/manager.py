@@ -330,22 +330,27 @@ class OMS:
             if e is not None:
                 owed = self._record_fill(p, e, notify=False)
                 try:
-                    if p.filled_qty and self._stop_filled(p):
-                        # The stop sold the filled part while the rest of the entry still works: the rest would buy
-                        # back below the stop. It is cancelled; the flat check below closes the plan as a stop-out.
-                        self._note(p, "stopped_while_entry_working")
-                        self.cancel_entry_remainder(p)
-                    elif p.filled_qty:
-                        self.ensure_stop(p)                  # the stop first: the runner's bookkeeping can wait
+                    try:
+                        if p.filled_qty and self._stop_filled(p):
+                            # The stop sold the filled part while the rest of the entry still works: the rest would
+                            # buy back below the stop. It is cancelled; the flat check below closes the plan as a
+                            # stop-out.
+                            self._note(p, "stopped_while_entry_working")
+                            self.cancel_entry_remainder(p)
+                        elif p.filled_qty:
+                            self.ensure_stop(p)              # the stop first: the runner's bookkeeping can wait
+                    finally:
+                        if owed and self.on_entry is not None:
+                            self.on_entry(p)
                 finally:
-                    if owed and self.on_entry is not None:
-                        self.on_entry(p)
-                if p.state == "entry_working":
-                    if e.status == OrderStatus.FILLED:
-                        p.state = "in_position"
-                    elif e.status.terminal:                  # cancelled, expired or rejected
-                        p.state = "in_position" if p.filled_qty > 0 else "aborted"     # audit C2
-                self._persist(p)
+                    # Even when the stop was refused: a filled entry is a position, so the runner's exits (and its
+                    # sell-at-market when the bid is under the stop) manage it from this loop on.
+                    if p.state == "entry_working":
+                        if e.status == OrderStatus.FILLED:
+                            p.state = "in_position"
+                        elif e.status.terminal:              # cancelled, expired or rejected
+                            p.state = "in_position" if p.filled_qty > 0 else "aborted"     # audit C2
+                    self._persist(p)
         if p.state in ACTIVE_POSITION and self._position_qty(p.symbol) <= 0:
             if p.filled_qty > 0 and not self._a_sell_filled(p):
                 # Filled shares and no sell of the plan's has filled (no stop placed, or one that never reached the
@@ -413,6 +418,10 @@ class OMS:
 
     def exit_now(self, p: TradePlan, limit_price: float | None, reason: str, market: bool = False) -> bool:
         """Cancel stop -> confirm -> sell min(position, fills). Returns True when flat."""
+        if not self._clear_exit(p)[0]:
+            self._note(p, "exit_deferred", reason, "earlier exit cancel not confirmed")
+            self._persist(p)
+            return False
         if p.stop_id:
             s = self._read(p.stop_id)
             if s is not None and not s.status.terminal:
@@ -456,6 +465,29 @@ class OMS:
             return False                              # reconcile re-protects next loop if the exit never filled
         return self._reprotect(p)
 
+    def _clear_exit(self, p: TradePlan) -> tuple[bool, bool]:
+        """(no exit of the plan's rests, one was cancelled here). A plan left `exiting` between loops holds an exit
+        whose cancel was not confirmed (a pending cancel), or one a crash cut off: while it rests, the guard refuses
+        both the stop and any later sell. TransportError propagates, as every read here does."""
+        if p.state != "exiting" or not p.exit_id:
+            return True, False
+        x = self._read(p.exit_id)
+        if x is not None and x.status.terminal:
+            return True, False
+        if x is None:
+            # a lookup can miss a live order: the open-orders list decides. Listed, it is cancelled, and counts as
+            # resting until a lookup reports it terminal; not listed either, the submit never reached the broker.
+            if not any(o.client_order_id == p.exit_id for o in self._live(self.b.open_orders())):
+                return True, False
+            self.b.cancel(p.exit_id)
+            self._note(p, "earlier_exit_cancel_sent", p.exit_id)
+            return False, False
+        self.b.cancel(p.exit_id)
+        ok, _ = self._confirm_terminal(p.exit_id)
+        if ok:
+            self._note(p, "earlier_exit_cancelled", p.exit_id)
+        return ok, ok
+
     def _reprotect(self, p: TradePlan) -> bool:
         rem = self._stable_position(p.symbol)
         if rem <= 0:
@@ -475,6 +507,20 @@ class OMS:
         whose orders belong to another active plan; this call does not manage them and never cancels them as
         strays (DEC-0077)."""
         acts: list[str] = []
+        if plan is not None and plan.active and plan.state == "exiting" and plan.symbol in managed:
+            why = "cancel not confirmed"
+            try:
+                cleared, cancelled = self._clear_exit(plan)
+            except TransportError:
+                cleared = cancelled = False
+                why = "lookup failed"
+            if cleared:
+                if cancelled:
+                    acts.append(f"cancelled resting exit {plan.exit_id} {plan.symbol}")
+                plan.state = "in_position"           # no exit rests: the plan holds a position, and gets its stop
+                self._persist(plan)
+            else:
+                acts.append(f"UNPROTECTED {plan.symbol}: exit {plan.exit_id} {why}")
         orders = self._live(self.b.open_orders())
         positions = {p.symbol: p.qty for p in self.b.positions()}
         ours = [o for o in orders if is_ours(o.client_order_id, self.strategy)]
@@ -482,8 +528,9 @@ class OMS:
             q = positions.get(sym, 0)
             if q < 0:
                 acts.append(f"SHORT position {sym} x{q}: must never happen on this account; flatten required")
+            # cancelled from the end: every other sell before a stop, so the stop is the sell kept
             sells = sorted((o for o in ours if o.symbol == sym and o.side == "sell"),
-                           key=lambda o: o.client_order_id)
+                           key=lambda o: (o.type not in ("stop", "stop_limit"), o.client_order_id))
             remaining = list(sells)
             resting = sum(o.qty - o.filled_qty for o in remaining)
             for o in reversed(sells):                   # excess sells could open a short: cancel them
