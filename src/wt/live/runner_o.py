@@ -889,11 +889,19 @@ class Runner:
             if age <= float(self.cfg["feeds"]["quote_stale_flat_s"]):
                 self.quote_bid[p.symbol] = (q.bid, age, now)       # read by the runner arm only (HYP-0044)
                 return q.bid, age
+        # Only a price counts toward the age: a quote with no bid never makes a mark that has not moved for minutes
+        # look fresh. Of the two prices, the lower: a bid under the stop is never hidden behind a mark above it, and
+        # an older bid above the mark never arms breakeven or takes the target. (A mark's age is the time since it
+        # last changed, so an unchanged mark may still be current: neither price simply wins.)
+        priced: list[tuple[float, float]] = []
+        if q is not None and q.bid is not None and age is not None:
+            priced.append((age, q.bid))
         seen = self.mark_seen.get(p.symbol)
         if seen is not None:
-            m_age = (now - seen[1]).total_seconds()
-            return seen[0], m_age if age is None else min(age, m_age)
-        return (q.bid if q is not None else None), age
+            priced.append(((now - seen[1]).total_seconds(), seen[0]))
+        if not priced:
+            return None, age
+        return min(px for _, px in priced), min(a for a, _ in priced)
 
     def exit_reason(self, p: OptionPlan, now: dt.datetime, bid: float | None, age: float | None,
                     bars: Sequence[regime.Bar], tape: regime.Tape | None, stalled: bool) -> str | None:
