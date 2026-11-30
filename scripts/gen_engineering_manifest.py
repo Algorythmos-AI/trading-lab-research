@@ -101,8 +101,9 @@ def _rows(lines: list[str]) -> list[list[str]]:
 # ---- the sources ----------------------------------------------------------------------------------------------------
 
 def host_jobs() -> list[dict[str, Any]]:
+    from wt.ops.cadence_words import cadence
     from wt.ops.jobs import ARCHIVED_JOBS, GONE_JOBS, RETIRED_JOBS
-    from wt.ops.schedule import JOBS, cadence
+    from wt.ops.schedule import JOBS
 
     rows: list[dict[str, Any]] = []
     for j in JOBS.values():                            # the table's own order

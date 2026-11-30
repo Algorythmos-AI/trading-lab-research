@@ -115,3 +115,15 @@ def test_a_missing_key_or_a_duplicate_id_is_refused(tmp_path: Path) -> None:
 def test_a_good_row_loads_with_every_key(tmp_path: Path) -> None:
     rows = gen.load_routines(_write(tmp_path, [GOOD]))
     assert rows[0]["kind"] is None and rows[0]["feed"] is None and rows[0]["name"] == "A"
+
+
+def test_the_manifest_reads_no_helper_from_an_owner_path() -> None:
+    """The cadence words once lived in wt/ops/schedule.py, an owner path of the deploy gate: a release that only moved
+    a helper there stopped the automatic deploy (2026-11-30). Helpers the manifest needs live outside OWNER_PATHS."""
+    import wt.ops.cadence_words as cw
+    from wt.ops.deploy import OWNER_PATHS
+
+    rel = Path(cw.__file__).resolve().relative_to(ROOT).as_posix()
+    assert not any(rel == p or rel.startswith(p.rstrip("/") + "/") for p in OWNER_PATHS), rel
+    import wt.ops.schedule as schedule
+    assert not hasattr(schedule, "cadence"), "keep the cadence words out of wt.ops.schedule (an owner path)"
