@@ -1047,3 +1047,55 @@ def test_the_committed_config_switches_on_the_rotation_only_and_an_unreadable_on
     bad = tmp_path / "bad.yaml"
     bad.write_text("S: [not, a, mapping\n")
     assert runner_s.switched_on(bad) == frozenset()
+
+
+def flaky_exit_fill(monkeypatch, fails: int) -> list[int]:
+    """The first `fails` reads of a plan's sell fills fail, as a broker read that times out right after a fill."""
+    from wt.brokers.base import TransportError
+    from wt.oms.manager import OMS
+    real, calls = OMS.exit_fill, [0]
+
+    def exit_fill(self, p):
+        calls[0] += 1
+        if calls[0] <= fails:
+            raise TransportError("simulated lookup timeout")
+        return real(self, p)
+    monkeypatch.setattr(OMS, "exit_fill", exit_fill)
+    return calls
+
+
+def test_an_exit_price_the_first_reads_miss_is_read_again_before_anything_is_estimated(env, monkeypatch):
+    calls = flaky_exit_fill(monkeypatch, fails=3)
+    b = session(tape_of({"ABC": day_rows(STOPPED)}))
+    rows = journal(env)
+    closed = one(rows, "trade_closed")
+    assert closed["exit_price_estimated"] is False and closed["exit"] == pytest.approx(STOP - 0.01)
+    assert -1.1 < closed["R"] < -1.0 and calls[0] > 3
+    assert events(rows, "exit_price_pending")
+    flat_and_clean(b)
+
+
+def test_an_exit_price_never_read_is_estimated_once_the_wait_is_over(env, monkeypatch):
+    flaky_exit_fill(monkeypatch, fails=10 ** 6)
+    session(tape_of({"ABC": day_rows(STOPPED)}))
+    closed = one(journal(env), "trade_closed")
+    assert closed["exit_price_estimated"] is True and closed["exit"] == pytest.approx(STOP)
+    assert runner_s.EXIT_PRICE_WAIT_S <= closed["exit_price_waited_s"] < runner_s.EXIT_PRICE_WAIT_S + 30   # the bound,
+    #                                                                       not the session's end, ended the wait
+
+
+def test_no_entry_while_a_closed_trade_waits_for_its_exit_price(env, monkeypatch):
+    """Its cost is not off the account's settled cash yet: an entry sized on that cash is refused (DEC-0083)."""
+    flaky_exit_fill(monkeypatch, fails=10 ** 6)
+    monkeypatch.setattr(runner_s, "EXIT_PRICE_WAIT_S", 3600.0)
+    session(tape_of({"ABC": day_rows(STOPPED)}))
+    rows = journal(env)
+    wait = [r["event"] for r in rows]
+    start, end = wait.index("exit_price_pending"), wait.index("trade_closed")
+    assert "entry_placed" not in wait[start:end]
+    assert any("exit_unpriced" in r["blockers"] for r in events(rows, "signal_blocked"))
+
+
+def test_a_restart_counts_an_estimated_trade_as_a_loser_of_one_r_as_the_running_desk_does():
+    rows = [{"event": "trade_closed", "day": str(DAY), "trade_id": "t1", "R": 0.5, "exit_price_estimated": True}]
+    assert runner_s.day_state(rows, DAY) == (1, -1.0, 1)
