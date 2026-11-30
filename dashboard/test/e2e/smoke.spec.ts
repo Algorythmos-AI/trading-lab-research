@@ -470,7 +470,7 @@ test("the stocks Engineering wiki shows the shared Lab platform", async ({ page 
   await page.goto("/engineering");
   await expect(page.getByRole("heading", { level: 2, name: "Lab platform" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Is the data fresh?", exact: true })).toBeAttached();
-  for (const name of ["How a change ships", "Recent check runs", "What leaves the host", "The trading host"]) {
+  for (const name of ["How a change ships", "Recent check runs", "What leaves the host", "The trading host", "Trading Lab repositories"]) {
     await expect(page.getByRole("heading", { name, exact: true })).toBeAttached();
   }
   await expect(page.getByRole("img", { name: /^How a change ships\./ })).toBeAttached();

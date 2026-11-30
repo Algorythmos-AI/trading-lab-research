@@ -76,6 +76,7 @@ reads through a variable (for example a key pair chosen per desk) are listed her
 | `RADAR_INGEST_SECRET` | `scripts/options_edition.py` (signs with key id `radar`); the dashboard's ingest | Vercel; wherever the edition is sent from (a cloud routine, [cloud-routines.md](../runbooks/cloud-routines.md); unverified) |
 | `REGISTRY_INGEST_SECRET`, `REGISTRY_INGEST_URL`, `REGISTRY_VERCEL_BYPASS` | `scripts/build_registry.py` in `registry.yml`; the dashboard's ingest | GitHub `registry` Environment; Vercel (the secret) |
 | `GITHUB_REGISTRY_TOKEN` | The dashboard (`lib/registry-github.ts`) | Vercel |
+| `GITHUB_REPOS_TOKEN` | The dashboard's Engineering page (`lib/repos-github.ts`): the Trading Lab repository map. Fine-grained, organisation, Metadata read only; without it the map says it is not set up | Vercel |
 
 ## Market data and calendars
 

@@ -6,6 +6,7 @@ import { Meter } from "@/components/meter";
 import { StatusBadge } from "@/components/status";
 import { num, shortSha, sydney, txt } from "@/lib/format";
 import { humanize } from "@/lib/labels";
+import type { LabRepo, ReposView } from "@/lib/repos-github";
 import { list, type Snapshot } from "@/lib/types";
 import { ciLanes, diskTone, hostTone, laneTone, stampIso, TONE_VAR, type Lane } from "@/lib/wiki";
 import { Diagram, Dot, Edge, EdgeLabel, Figure, Node, T, WikiPart, WikiSection, Why, Zone, type TocGroup } from "./kit";
@@ -17,11 +18,12 @@ export const LAB_PLATFORM_TOC: TocGroup = {
     { id: "runs", label: "Recent check runs" },
     { id: "publish", label: "What leaves the host" },
     { id: "host", label: "The trading host" },
+    { id: "repos", label: "Trading Lab repositories" },
   ],
 };
 
 /** The shared section. `s` is the stocks snapshot, or null when it is missing. */
-export function LabPlatform({ s }: { s: Snapshot | null }) {
+export function LabPlatform({ s, repos, now }: { s: Snapshot | null; repos: ReposView; now: Date }) {
   const lanes = ciLanes(s?.platform?.runs);
   return (
     <>
@@ -34,7 +36,67 @@ export function LabPlatform({ s }: { s: Snapshot | null }) {
       <RunsSection lanes={lanes} />
       <PublishSection />
       <HostSection s={s} />
+      <ReposSection view={repos} now={now} />
     </>
+  );
+}
+
+const AREA_WORD: Record<LabRepo["area"], string> = {
+  research: "Research",
+  stocks: "Stocks",
+  options: "Options research",
+  knowledge: "Knowledge",
+  docs: "Docs",
+  hft: "HFT",
+  crypto: "Crypto",
+  other: "Other",
+};
+
+function pushedWord(iso: string | null, now: Date): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return "no push recorded";
+  const days = Math.floor((now.getTime() - t) / 86_400_000);
+  return days <= 0 ? "pushed today" : days === 1 ? "pushed yesterday" : `pushed ${days} days ago`;
+}
+
+function ReposSection({ view, now }: { view: ReposView; now: Date }) {
+  const kept = view.status === "ok" ? { repos: view.repos, at: view.at } : view.status === "unavailable" ? view.kept : null;
+  return (
+    <WikiSection
+      id="repos"
+      eyebrow="Lab platform"
+      title="Trading Lab repositories"
+      lede="Every repository of the lab, as GitHub lists it now: what each is for, whether it is public, and when it last moved. Read on the server; nothing here is typed by hand."
+    >
+      {view.status === "not-configured" ? (
+        <Empty title="The repository map is not set up: the site has no GitHub read token (GITHUB_REPOS_TOKEN)" />
+      ) : !kept ? (
+        <Empty title="GitHub could not be read just now; the map will return on a later visit" />
+      ) : (
+        <>
+          {view.status === "unavailable" ? (
+            <p className="text-muted-foreground text-sm">GitHub could not be read just now; this is the list from {sydney(new Date(kept.at).toISOString())} Sydney.</p>
+          ) : null}
+          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-label="Trading Lab repositories">
+            {kept.repos.map((r) => (
+              <li key={r.name} className={`bg-card grid content-start gap-1.5 rounded-lg border p-3.5 ${r.archived ? "opacity-70" : ""}`}>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <a href={r.url} className="font-mono text-sm font-medium hover:underline" rel="noreferrer" target="_blank">
+                    {r.name}
+                  </a>
+                  <StatusBadge tone="neutral">{r.private ? "Private" : "Public"}</StatusBadge>
+                  {r.archived ? <StatusBadge tone="neutral">Archived</StatusBadge> : null}
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  {AREA_WORD[r.area]} · {pushedWord(r.pushedAt, now)}
+                </p>
+                {r.description ? <p className="text-sm">{r.description}</p> : null}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </WikiSection>
   );
 }
 
