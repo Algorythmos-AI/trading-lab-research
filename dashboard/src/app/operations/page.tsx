@@ -34,6 +34,9 @@ export const metadata = { title: "Operations" };
 
 export default async function OperationsPage() {
   const now = requestTime();
+  // Neither needs the documents below: start them now rather than after the two waves.
+  const sideReads = Promise.all([loadUnsentFeeds(), loadServerCheckFacts(now.getTime())]);
+  sideReads.catch(() => undefined); // awaited below; this only stops an early throw above from leaving it unhandled
   const [result, journal, options, optionsLive, radar, ledger, funnel, radarDesk, optionsDates, radarDates] = await Promise.all([
     loadSnapshot(),
     loadJournal(),
@@ -54,7 +57,7 @@ export default async function OperationsPage() {
     },
     now,
   );
-  const [unsent, checkFacts] = await Promise.all([loadUnsentFeeds(), loadServerCheckFacts(now.getTime())]);
+  const [unsent, checkFacts] = await sideReads;
   return (
     <>
       <PageHeading

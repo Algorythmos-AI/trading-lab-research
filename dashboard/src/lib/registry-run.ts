@@ -68,8 +68,9 @@ export interface RegistryState {
 }
 
 export async function registryState(branch: RegistryBranch, deps: RegistryDeps = liveDeps): Promise<RegistryState> {
-  const load = await deps.load(branch);
-  const gh = deps.dry ? fixtureGithub(load, await deps.flags(), branch, deps.now()) : await deps.github(branch);
+  // The index and GitHub's view of the branch are independent: read them together (fixture mode derives one from the other).
+  const [load, live] = await Promise.all([deps.load(branch), deps.dry ? null : deps.github(branch)]);
+  const gh = deps.dry ? fixtureGithub(load, await deps.flags(), branch, deps.now()) : live!;
   const status = syncStatus(indexView(load), gh);
   return { branch, load, status, sentence: syncSentence(status) };
 }

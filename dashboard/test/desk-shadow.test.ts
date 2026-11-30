@@ -229,6 +229,24 @@ describe("GET /api/desk/eval-status", () => {
     expect(Object.keys(near.deps)).not.toContain("listDay");
   });
 
+  it("when the newest slot is missing, probes the rest together and still returns the newest found", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const have = new Set([SLOT - 8 * 60_000, SLOT - 4 * 60_000].map((t) => serverLogPath(S, t)));
+    const exists = vi.fn(async (p: string) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      // older slots answer first, so order must come from the slot, not from who answered first
+      await new Promise((r) => setTimeout(r, p === serverLogPath(S, SLOT - 4 * 60_000) ? 15 : 1));
+      inFlight--;
+      return have.has(p);
+    });
+    const deps: EvalStatusDeps = { now: () => NOW, dry: false, readSwitch: async () => LOG, exists };
+    expect(await lastLoggedSlot(deps, NOW)).toBe(SLOT - 4 * 60_000);
+    expect(exists).toHaveBeenCalledTimes(STATUS_PROBES);
+    expect(peak).toBe(STATUS_PROBES - 1);
+  });
+
   it("says off, and reads nothing else, while the switch is off; and off when dry", async () => {
     const f = statusDeps([SLOT], { readSwitch: async () => null });
     expect(await (await handleEvalStatus(getStatus(), f.deps)).json()).toEqual({ eval: "off", last_slot_end: null });
