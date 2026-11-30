@@ -131,6 +131,23 @@ def test_a_once_per_day_alert_stops_counting_as_firing_after_the_next_day(tmp_pa
     assert set(a.firing()) == {"job:routine", f"summary:{today}", f"summary:{today - dt.timedelta(days=1)}"}
 
 
+def test_the_clone_trade_notices_page_once_and_age_out_of_firing(tmp_path, sent):
+    """Audit 2026-12-01 F5: entry/exit notices used fire() and stayed "firing" for ever (64 keys by 2026-11-30)."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "src/wt/live/runner_o.py").read_text()
+    for kind in ("entry", "exit"):
+        assert f'once_per_day(f"options-clone:{kind}-{{p.trade_id}}"' in src
+        assert f'fire(f"options-clone:{kind}-{{p.trade_id}}"' not in src
+    box, _ = sent
+    a = alerts.Alerts(root=tmp_path, topic="t")
+    today = dt.datetime.now(dt.UTC).date()
+    old = (today - dt.timedelta(days=3)).isoformat()
+    assert a.once_per_day("options-clone:entry-2026-11-27-O-1", "Options clone entered", "x", day=old) is True
+    assert a.once_per_day("options-clone:entry-2026-11-27-O-1", "Options clone entered", "x", day=old) is False
+    assert len(box) == 1                                                 # paged once
+    assert not [k for k in a.firing() if k.startswith("options-clone:")]  # and gone from the firing list
+
+
 def test_once_per_day(tmp_path, sent):
     box, _ = sent
     a = alerts.Alerts(root=tmp_path, topic="t")

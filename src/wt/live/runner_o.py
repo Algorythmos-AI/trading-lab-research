@@ -861,10 +861,12 @@ class Runner:
         return p.fill is not None and p.fill > float(self.cfg["contract"]["max_ask"]) + 1e-9
 
     def on_fill(self, p: OptionPlan) -> None:
+        # The entry and exit reports are notices of one trade, never resolved: once_per_day keys them by the day, so they
+        # page once as before and then age out of the firing list (they stayed "firing" for ever with fire()).
         slip = None if not p.quoted_ask or p.fill is None else round((p.fill - p.quoted_ask) / p.quoted_ask * 100, 2)
         self.write("filled", trade_id=p.trade_id, symbol=p.symbol, setup=p.setup, side=p.side, fill=p.fill,
                    quoted_ask=p.quoted_ask, slippage_pct=slip)
-        self.pager.fire(f"options-clone:entry-{p.trade_id}", "Options clone entered",
+        self.pager.once_per_day(f"options-clone:entry-{p.trade_id}", "Options clone entered",
                         f"A paper {pg.word(p.side, SIDES, 'option')} entry filled. The clone journal's filled "
                         "record and the plan file have the name, the setup and the level.", 3)
         if self.shadow is not None and p.fill is not None:
@@ -959,7 +961,7 @@ class Runner:
         if self.shadow is not None:
             self.arms_guard("control-closed", self.arms_control_closed, p)
         rop = p.return_on_premium(self.fee)
-        self.pager.fire(f"options-clone:exit-{p.trade_id}", "Options clone exited",
+        self.pager.once_per_day(f"options-clone:exit-{p.trade_id}", "Options clone exited",
                         f"A paper {pg.word(p.side, SIDES, 'option')} position closed"
                         + ("" if rop is None else f", {pg.ratio(rop, '+.0%')} on premium")
                         + ". The clone journal's trade_closed record has the name and the reason.", 3)
