@@ -35,6 +35,21 @@ describe("the system map's layout", () => {
     expect(c!.label).toBe("c");
   });
 
+  it("keeps arrows off the group labels, level with the first boxes", () => {
+    for (const a of L.arrows)
+      for (const c of L.columns)
+        for (const l of c.labels) expect(Math.abs(l.y - a.y), `arrow at ${a.y} vs label ${l.text}`).toBeGreaterThan(8);
+    for (const c of L.columns) {
+      const first = c.nodes[0]!;
+      expect(L.arrows[0]!.y).toBeGreaterThan(first.y);
+      expect(L.arrows[0]!.y).toBeLessThan(first.y + first.h);
+    }
+  });
+
+  it("fits every group label inside its column", () => {
+    for (const c of L.columns) for (const l of c.labels) expect(l.text.length * 6.5, l.text).toBeLessThan(c.w - 20);
+  });
+
   it("is the same layout every time", () => {
     expect(JSON.stringify(layoutMap(order, ["a", "b", "< c"]))).toBe(JSON.stringify(L));
   });
