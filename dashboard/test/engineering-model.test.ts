@@ -146,7 +146,7 @@ describe("the system map and the headline", () => {
 
   it("groups the host's jobs by role, each job once", () => {
     const groups = hostGroups(rows);
-    expect(groups.map((g) => g.label.split(" ·")[0])).toEqual(["Trading", "Every few minutes", "Once a day", "Services"]);
+    expect(groups.map((g) => g.label)).toEqual(["Trading jobs", "Every few minutes", "Once a day", "Services"]);
     const names = groups.flatMap((g) => g.rows.map((r) => r.id));
     expect(new Set(names).size).toBe(names.length);
     expect(groups[0]!.rows.map((r) => r.name)).toContain("wt-paper-s");
