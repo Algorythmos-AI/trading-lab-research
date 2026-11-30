@@ -3,6 +3,7 @@
 // Software only: no spec text, setup names or decision prose (the repo is restricted); gates and decisions appear
 // by id, name and status.
 import { StatusBadge } from "@/components/status";
+import { ciOnMain, cloneState, gapHunterState, worstTone, type CloneDoc } from "@/lib/engineering-state";
 import { describeAge, LATE_MIN } from "@/lib/freshness";
 import { dayIn, NEW_YORK, num, shortDate, shortSha, sydney, SYDNEY, txt } from "@/lib/format";
 import type { Tone } from "@/lib/labels";
@@ -12,7 +13,6 @@ import { GAP_HUNTER } from "@/lib/robots";
 import type { JournalResult, OptionsLiveResult, OptionsResult, RadarResult, SnapshotResult } from "@/lib/snapshot";
 import { entries, list, type Snapshot } from "@/lib/types";
 import {
-  ciLanes,
   currentGate,
   daysSince,
   everyFresh,
@@ -212,14 +212,27 @@ export function hostCode(s: Snapshot | null, now: Date): { sha: string; sub: str
   };
 }
 
-export function GlanceSection({ s, feeds, now, siteSha }: { s: Snapshot | null; feeds: Feed[]; now: Date; siteSha: string | null }) {
+export function GlanceSection({
+  s,
+  feeds,
+  now,
+  siteSha,
+  clone,
+}: {
+  s: Snapshot | null;
+  feeds: Feed[];
+  now: Date;
+  siteSha: string | null;
+  clone: CloneDoc;
+}) {
   const last = entries(s?.jobs?.last);
   const jobs = jobsHealthy(last.map(([, r]) => r));
   const failed = last.filter(([, r]) => jobDot(r).tone !== "good").map(([k]) => k);
-  const latched = s?.ops?.paper?.virtual?.latched === true;
-  const kill = s?.kill?.on === true;
-  const lanes = ciLanes(s?.platform?.runs);
-  const ci = lanes.find((l) => l.workflow === "ci")?.latestMain;
+  const robots = [gapHunterState(s), cloneState(s, clone)];
+  const robotsOk = robots.every((r) => r.state === "entries");
+  const ci = ciOnMain(s);
+  const ciAt = ci?.created ? Date.parse(ci.created) : NaN;
+  const ciAge = Number.isFinite(ciAt) ? Math.max(0, Math.round((now.getTime() - ciAt) / 60_000)) : null;
   const fresh = feeds.filter((f) => f.state === "fresh").length;
   const notFresh = feeds.filter((f) => f.state !== "fresh");
   const feedTone: Tone = notFresh.some((f) => f.state === "error") ? "bad" : notFresh.length ? "warn" : "good";
@@ -252,12 +265,17 @@ export function GlanceSection({ s, feeds, now, siteSha }: { s: Snapshot | null; 
           tone="neutral"
         />
         <Tile
-          label="Paper robot"
-          value={latched ? "Latched" : kill ? "Kill switch on" : "Entries allowed"}
-          sub={latched || kill ? "no new entries; exits are still managed" : "kill switch off, loss latch clear"}
-          tone={latched ? "bad" : kill ? "warn" : "good"}
+          label="Paper robots"
+          value={robotsOk ? "Entries allowed" : robots.filter((r) => r.state !== "entries").map((r) => `${r.robot}: ${r.word}`).join(" · ")}
+          sub={robots.map((r) => `${r.robot}: ${r.state === "entries" ? "kill switch off, latch clear" : r.detail}`).join(" · ")}
+          tone={worstTone(robots)}
         />
-        <Tile label="Checks on main" value={ci ? ci.conclusion : "—"} sub={ci ? "newest ci run" : "no ci run in the snapshot"} tone={ci ? ci.tone : "neutral"} />
+        <Tile
+          label="Checks on main"
+          value={ci ? ci.word : "—"}
+          sub={ci ? `newest ci run${ciAge !== null ? `, ${describeAge(ciAge)}` : ""}` : "the host has not sent a ci run on main"}
+          tone={ci ? ci.tone : "neutral"}
+        />
       </ul>
       {host.stuck ? (
         <aside className="border-warn-fill bg-warn-soft max-w-prose rounded-r-md border-l-2 px-3.5 py-2.5 text-sm" aria-label="Needs you">
@@ -748,8 +766,10 @@ const GUARDS: { name: string; entryOnly: boolean }[] = [
 
 export function OrdersSection({ s }: { s: Snapshot }) {
   const id = "dg-orders";
-  const kill = s.kill?.on === true;
-  const latched = s.ops?.paper?.virtual?.latched === true;
+  // Gap Hunter is the stocks desk's paper robot (the QQQ rule's virtual account is an archive: DEC-0069).
+  const gh = gapHunterState(s);
+  const kill = gh.state === "kill";
+  const latched = gh.state === "latched";
   const live: Record<string, { tone: Tone; word: string }> = {
     "kill switch off": kill ? { tone: "warn", word: "kill switch is ON: entries refused" } : { tone: "good", word: "kill switch off" },
     "loss latch clear": latched ? { tone: "bad", word: "loss latch is SET: entries refused" } : { tone: "good", word: "loss latch clear" },

@@ -31,14 +31,14 @@
 // snapshot.types.ts is inside the frozen signal code's import closure (scripts/gen-signal.mjs, signal-freeze.test.ts):
 // a new snapshot key typed there would move SIGNAL_CODE_HASH. Keys added to the snapshot after the freeze are typed
 // apart instead, in snapshot-extra.types.ts (root type SnapshotExtra), which nothing in that closure imports.
-//   POST_FREEZE_KEYS: gap_hunter (Gap Hunter's block, 2026-11-20).
+//   POST_FREEZE_KEYS: gap_hunter (Gap Hunter's block, 2026-11-20), ci (the CI lanes, 2026-11-30).
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compile } from "json-schema-to-typescript";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const POST_FREEZE_KEYS = ["gap_hunter"];
+const POST_FREEZE_KEYS = ["gap_hunter", "ci"];
 
 /** The snapshot schema split in two: the frozen part, and the keys added after the freeze. */
 function splitSnapshot(schema) {

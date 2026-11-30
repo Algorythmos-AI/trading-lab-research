@@ -747,6 +747,45 @@ def _milestone_key(title: str) -> str:
     return m.group(1) if m else (title or "?")
 
 
+# The CI lanes the Engineering page shows: each workflow on the branches it runs for. One `gh run list` per lane, so a
+# busy branch can never push another's newest run out of a shared window (the old 12-run list lost ci on main).
+# tests/unit/test_ci_lanes.py holds this to .github/workflows: a new workflow must be added here.
+CI_LANES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("ci.yml", ("main", "integration")),
+    ("dashboard.yml", ("main", "integration")),
+    ("registry.yml", ("main", "integration")),
+    ("release.yml", ("integration",)),
+    ("security.yml", ("main",)),
+    ("infra.yml", ("main",)),
+)
+
+
+def ci_lanes(ctx: Ctx, repo: str) -> list[dict]:
+    """The newest run of each (workflow, branch) in CI_LANES. A lane whose read fails says so (error) and the others
+    are kept: one refused query never blanks the panel. ``status`` and ``conclusion`` stay apart, so a run still
+    going reads as running, not as a result."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(lane: tuple[str, str]) -> dict:
+        wf, branch = lane
+        row: dict = {"file": wf, "branch": branch, "workflow": None, "status": None, "conclusion": None,
+                     "created": None, "error": False}
+        try:
+            runs = ctx.gh_json(["run", "list", "-R", repo, "--workflow", wf, "--branch", branch, "--limit", "1",
+                                "--json", "workflowName,status,conclusion,createdAt"], 15) or []
+        except SourceError:
+            return {**row, "error": True}
+        if runs:
+            r = runs[0]
+            row.update(workflow=r.get("workflowName"), status=r.get("status") or None,
+                       conclusion=r.get("conclusion") or None, created=r.get("createdAt"))
+        return row
+
+    lanes = [(wf, b) for wf, branches in CI_LANES for b in branches]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(one, lanes))
+
+
 def src_org(ctx: Ctx) -> dict:
     repo = ctx.cfg["repos"]["org"]
     try:
@@ -805,7 +844,8 @@ def src_org(ctx: Ctx) -> dict:
             "open_items": open_items, "releases": rel,
             "runs": [{"workflow": r.get("workflowName"), "conclusion": r.get("conclusion") or r.get("status"),
                       "created": r.get("createdAt"), "branch": r.get("headBranch")} for r in runs],
-            "required_checks": "required_status_checks" in rule_types, "rule_types": rule_types}
+            "required_checks": "required_status_checks" in rule_types, "rule_types": rule_types,
+            "ci_lanes": ci_lanes(ctx, ci_repo)}
 
 
 def src_repos(ctx: Ctx) -> dict:

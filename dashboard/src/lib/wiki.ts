@@ -7,7 +7,9 @@ export const WORKFLOWS: readonly { key: string; label: string; what: string }[] 
   { key: "ci", label: "ci", what: "tests, types, schema, dashboard gate" },
   { key: "dashboard", label: "dashboard", what: "checks, then deploys the site" },
   { key: "infra", label: "infra", what: "terraform and shell scripts" },
-  { key: "security", label: "security", what: "dependency audits" },
+  { key: "registry", label: "registry", what: "builds the records index for the site" },
+  { key: "release", label: "release", what: "checks a release PR's source" },
+  { key: "security", label: "security", what: "dependency audits, secret scan" },
   { key: "CodeQL", label: "CodeQL", what: "code scanning" },
 ];
 
@@ -43,15 +45,19 @@ const time = (iso: string | null | undefined) => {
   return Number.isFinite(t) ? t : 0;
 };
 
+/** GitHub's run states. The host stores `conclusion or status`, so a run still going arrives as one of these. */
+const NOT_DONE = new Set(["in_progress", "queued", "waiting", "pending", "requested"]);
+
 const cell = (r: CiRunLike): StripCell => {
   const conclusion = String(r.conclusion ?? "").trim();
+  const running = conclusion === "" || NOT_DONE.has(conclusion.toLowerCase());
   return {
-    tone: ciTone(conclusion),
-    running: conclusion === "",
+    tone: running ? "info" : ciTone(conclusion),
+    running,
     main: r.branch === "main",
     branch: r.branch ?? "",
     created: r.created ?? null,
-    conclusion: conclusion || "in progress",
+    conclusion: running ? "in progress" : conclusion,
   };
 };
 

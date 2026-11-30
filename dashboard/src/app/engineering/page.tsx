@@ -14,7 +14,8 @@ import {
   stocksFeeds,
 } from "@/components/wiki/stocks";
 import { requestTime } from "@/lib/now";
-import { loadJournal, loadOptions, loadOptionsLive, loadRadar, loadSnapshot } from "@/lib/snapshot";
+import { labRepos } from "@/lib/repos-github";
+import { loadJournal, loadOptions, loadOptionsClone, loadOptionsLive, loadRadar, loadSnapshot } from "@/lib/snapshot";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Engineering" };
@@ -22,7 +23,15 @@ export const metadata = { title: "Engineering" };
 const TOC: TocGroup[] = [STOCKS_TOC, LAB_PLATFORM_TOC];
 
 export default async function EngineeringPage() {
-  const [result, positions, levels, radar, journal] = await Promise.all([loadSnapshot(), loadOptionsLive(), loadOptions(), loadRadar(), loadJournal()]);
+  const [result, positions, levels, radar, journal, clone] = await Promise.all([
+    loadSnapshot(),
+    loadOptionsLive(),
+    loadOptions(),
+    loadRadar(),
+    loadJournal(),
+    loadOptionsClone(),
+  ]);
+  const repos = await labRepos();
   const s = result.status === "ok" ? result.snapshot : null;
   const now = requestTime();
   const feeds = stocksFeeds({ snapshot: result, positions, levels, radar, journal }, now);
@@ -36,7 +45,7 @@ export default async function EngineeringPage() {
       />
       {result.status !== "ok" ? <NoSnapshot status={result.status} /> : null}
       <WikiLayout toc={TOC}>
-        <GlanceSection s={s} feeds={feeds} now={now} siteSha={siteSha} />
+        <GlanceSection s={s} feeds={feeds} now={now} siteSha={siteSha} clone={clone} />
         <ArchitectureSection s={s} feeds={feeds} now={now} />
         <FeedsSection feeds={feeds} now={now} />
         <DaySection s={s} feeds={feeds} now={now} />
@@ -47,7 +56,7 @@ export default async function EngineeringPage() {
           </>
         ) : null}
         <RunbooksSection />
-        <LabPlatform s={s} />
+        <LabPlatform s={s} repos={repos} now={now} />
       </WikiLayout>
     </>
   );

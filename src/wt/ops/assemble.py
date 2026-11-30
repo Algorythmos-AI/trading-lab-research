@@ -270,6 +270,7 @@ def build_platform(sources: dict, cfg: dict) -> dict:
             "items_total": org.get("items_total"), "items_done": org.get("items_done"),
             "releases": org.get("releases", []), "runs": org.get("runs", []),
             "required_checks": org.get("required_checks"), "roadmap": cfg.get("roadmap", []),
+            "ci_lanes": org.get("ci_lanes", []),
             "v1_gate": ["All P0 and P1 issues closed", "20 consecutive scheduled sessions with a complete ledger",
                         "No unexplained aborts", "Evals green"],
             "sources": _src_status(sources, ["org"])}
