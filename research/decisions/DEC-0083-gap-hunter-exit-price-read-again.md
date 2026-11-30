@@ -1,6 +1,7 @@
 # DEC-0083: a closed trade's exit price is read again before it is estimated
 
-- **Status:** PROPOSED on 2026-11-30. It takes effect when the owner merges its pull request (a draft).
+- **Status: ACCEPTED on 2026-11-30.** The owner approved it for merge (#761). It takes effect on the host with the
+  release that carries it.
 - **Evidence:** the 2026-11-28 repository audit (code reading, re-verified on 2026-11-30 against `integration`). No
   P&L was read for this record.
 - **Kind:** an execution and booking fix in the stock desk's runner (`src/wt/live/runner_s.py`). It changes no rule:
