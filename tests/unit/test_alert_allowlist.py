@@ -118,6 +118,18 @@ def drive_flag_chain(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[s
     return r.sent
 
 
+def drive_clear_chain(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Every desk's chain-restored notice, and one for a desk with a hostile name."""
+    from wt.core.desk import DESKS
+    from wt.ops import backup
+    monkeypatch.setattr(backup, "CHAIN_FLAG", tmp / "chain-broken")
+    r = Recorder()
+    for desk in [*DESKS.values(), NS(name=T, alert_prefix="x:")]:
+        d = NS(name=desk.name, alert_prefix=desk.alert_prefix, chain_flag=tmp / f"absent-{len(r.sent)}")
+        backup.clear_chain(r, d)
+    return r.sent
+
+
 def drive_gap_watch() -> list[tuple[str, str]]:
     """Every finding of wt.ops.gap_watch, from hostile heartbeats and counts, as the watch would page it."""
     from wt.core.clock import ET
@@ -316,6 +328,7 @@ site("src/wt/ops/backup.py::nightly::'anchor' | 'Daily evidence anchor failed'",
 site("src/wt/ops/backup.py::nightly::'anchor' | 'Daily evidence anchor: ok'", {"why": T})
 site("src/wt/ops/backup.py::nightly::'backup' | 'Nightly backup failed'", {"r": NS(returncode=T)})
 site("src/wt/ops/backup.py::nightly::'backup' | 'Nightly backup: ok'", {})
+site("src/wt/ops/backup.py::clear_chain::key | f'Evidence chain restored: {who}'", drive_clear_chain)
 DP = "src/wt/ops/deploy.py"
 site(f"{DP}::_settle_ready::f'{{NOTIFY_KEY}}:{{d.astimezone().date().isoformat()}} | 'Host is up to date'", {})
 site(f"{DP}::_stuck::'deploy-stuck' | 'A release has waited for hours'",

@@ -291,6 +291,42 @@ def test_blind_exit_when_neither_quote_nor_mark_moves(world):
     assert p.state == "closed" and p.exit_reason == "blind"
 
 
+def held_quote(world, bid: float, age_s: float) -> None:
+    """The held contract's quote, apart from the broker: `bid` (0 = no bid) stamped `age_s` ago. The broker's
+    mark and its stop keep following bid_fn."""
+    m = world["m"]
+
+    def quotes(symbols):
+        t = (m.now - dt.timedelta(seconds=age_s)).astimezone(dt.UTC).isoformat().replace("+00:00", "Z")
+        return {s: {"latestQuote": {"bp": bid, "ap": round(bid + 0.05, 2), "t": t}, "dailyBar": {"v": 20000}}
+                for s in symbols}
+    m.quotes = quotes
+
+
+def test_a_mark_that_has_not_moved_is_not_made_fresh_by_a_quote_with_no_bid(world):
+    r, p = entered(world)
+    world["m"].bid_fn = lambda t: 1.41              # the mark moves once, then stands still
+    held_quote(world, 0, 1.0)                       # a fresh quote with no bid (a contract heading to zero)
+    run_until(r, world["m"], world["b"], at("10:29", 30))
+    assert p.state == "closed" and p.exit_reason == "blind"
+
+
+def test_a_fresher_quote_under_the_stop_is_not_hidden_by_an_older_mark(world):
+    r, p = entered(world)
+    world["m"].bid_fn = lambda t: 1.41              # the mark, stuck above the stop
+    run_until(r, world["m"], world["b"], at("10:28"))
+    held_quote(world, 1.00, 90.0)                   # 90 s old, under the 1.05 premium stop
+    run_until(r, world["m"], world["b"], at("10:28", 30))
+    assert p.state == "closed" and p.exit_reason == "premium"
+
+
+def test_an_older_bid_above_a_standing_mark_neither_arms_breakeven_nor_takes_the_target(world):
+    r, p = entered(world)
+    held_quote(world, 2.15, 90.0)                   # 90 s old, at the target and past breakeven
+    run_until(r, world["m"], world["b"], at("10:28"))   # the mark stands at 1.40, older than the bid by now
+    assert p.state == "open" and not p.breakeven
+
+
 # ---------------------------------------------------------------- what keeps an entry out
 def test_no_entry_while_kill_is_on(world):
     (world["tmp"] / "KILL").write_text("x")

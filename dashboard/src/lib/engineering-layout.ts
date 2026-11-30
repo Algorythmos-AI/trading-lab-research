@@ -95,7 +95,8 @@ export function layoutMap(columns: readonly MapColumn[], flows: readonly string[
   }
   const h = Math.max(...placed.map((c) => c.y + c.h)) + g.pad;
   for (const c of placed) c.h = h - g.pad - c.y;              // equal-height columns
-  const arrowY = bodyTop + 8;
+  // Level with the first box of each column, below the group labels, so an arrow never runs under a label.
+  const arrowY = bodyTop + g.label + g.nodeH / 2;
   const arrows: Arrow[] = [];
   for (let i = 0; i + 1 < placed.length && i < flows.length; i++) {
     const a = placed[i]!;

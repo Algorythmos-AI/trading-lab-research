@@ -102,18 +102,31 @@ def anchor_page(why: str) -> str:
     return "The anchor could not be written. journalctl -u wt-backup says why."
 
 
+def chain_alert(desk: Desk) -> tuple[Path, str, str]:
+    """The desk's chain flag file, its alert key, and the words that name the desk in a page."""
+    if desk.name == "stocks":
+        return CHAIN_FLAG, "evidence:chain", "paper-B"
+    return desk.chain_flag, f"{desk.alert_prefix}evidence-chain", word(desk.name, DESKS)
+
+
 def flag_chain(problems: list[str], alerts: Alerts, desk: Desk = DESKS["stocks"]) -> None:
     """A broken chain switches off entries on the desk that owns the ledger, and on no other."""
-    flag = CHAIN_FLAG if desk.name == "stocks" else desk.chain_flag
+    flag, key, who = chain_alert(desk)
     flag.parent.mkdir(parents=True, exist_ok=True)
     flag.write_text("\n".join(problems) + "\n")
-    if desk.name == "stocks":
-        key, title = "evidence:chain", "Evidence chain broken: paper-B entries off"
-    else:
-        key, title = f"{desk.alert_prefix}evidence-chain", f"Evidence chain broken: {word(desk.name, DESKS)} entries off"
+    title = f"Evidence chain broken: {who} entries off"
     alerts.fire(key, title,
                 f"{count(len(problems))} problem(s) in the ledger hash chain; exits are still managed. The chain "
                 "flag file names them.", 4)
+
+
+def clear_chain(alerts: Alerts, desk: Desk) -> None:
+    """For a desk whose chains verify: once the owner has removed its flag (the runbook's last step), its alert
+    stops firing, so the next break pages again instead of being taken for a repeat of this one."""
+    flag, key, who = chain_alert(desk)
+    if not flag.exists():
+        alerts.resolve(key, f"Evidence chain restored: {who}",
+                       "The ledger hash chain verifies again and its flag file is gone; entries can run.")
 
 
 def extends(anchored: Any, paths: dict[str, Path]) -> bool:
@@ -193,6 +206,8 @@ def nightly(alerts: Alerts | None = None, weekly: bool | None = None, client: R2
         mine = [f"{n}: {p}" for n, v in state.items() if owner[n] is desk for p in v["problems"]]
         if mine:
             flag_chain(mine, alerts, desk)
+        elif any(d is desk for d in owner.values()):    # only a desk whose ledgers this host has just verified
+            clear_chain(alerts, desk)
     code = 0
     paths = NIGHTLY + (WEEKLY if (weekly if weekly is not None else today.weekday() == WEEKLY_DAY) else [])
     r = restic("backup", "--host", host(), "--tag", "nightly", "--tag", f"role:{role()}", "--exclude-caches",

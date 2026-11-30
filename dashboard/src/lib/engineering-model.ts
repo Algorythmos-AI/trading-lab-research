@@ -466,9 +466,9 @@ export function hostGroups(rows: readonly ScheduleRow[]): { label: string; rows:
   const jobs = groupedRows(rows).find((g) => g.place === "host-job")?.rows ?? [];
   const services = groupedRows(rows).find((g) => g.place === "host-service")?.rows ?? [];
   return [
-    { label: "Trading · the deploy gate waits for these", rows: jobs.filter((r) => r.trading) },
-    { label: "Every few minutes · publishers, upkeep", rows: jobs.filter((r) => !r.trading && r.nyMinute === null) },
-    { label: "Once a day · research and data", rows: jobs.filter((r) => !r.trading && r.nyMinute !== null) },
+    { label: "Trading jobs", rows: jobs.filter((r) => r.trading) },
+    { label: "Every few minutes", rows: jobs.filter((r) => !r.trading && r.nyMinute === null) },
+    { label: "Once a day", rows: jobs.filter((r) => !r.trading && r.nyMinute !== null) },
     { label: "Services", rows: services },
   ].filter((g) => g.rows.length);
 }
@@ -494,7 +494,7 @@ export function systemColumns(rows: readonly ScheduleRow[]): MapColumn[] {
     {
       id: "host",
       title: "Trading host · cloud VM",
-      note: "systemd timers start each job through the job runner: lock, preflight, deadline",
+      note: "systemd timers start each job through the job runner: lock, preflight, deadline; the deploy gate waits for trading jobs",
       groups: hostGroups(rows).map((g) => ({ label: g.label, nodes: g.rows.map(node) })),
     },
     { id: "cloud", title: "Scheduled tasks · cloud", note: "Claude routines and other repositories' senders; none can place an order", groups: group("cloud", (d) => DESK_WORD[d] ?? d) },
