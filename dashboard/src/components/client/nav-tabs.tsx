@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/client/hover-link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DESK_HOME, deskOfPath, type DeskName } from "@/lib/desk";
@@ -97,7 +97,7 @@ export function NavTabs() {
           const active = item.href === activeHref(nav, pathname, DESK_HOME[desk]);
           return (
             <li key={item.href}>
-              <Link
+              <HoverLink
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
@@ -108,7 +108,7 @@ export function NavTabs() {
                 )}
               >
                 {item.label}
-              </Link>
+              </HoverLink>
             </li>
           );
         })}
