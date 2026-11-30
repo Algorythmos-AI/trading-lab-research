@@ -278,11 +278,12 @@ export async function loadStampPanel(now: Date, read: (day: string) => Promise<B
   if (fixtureMode()) {
     return stampPanel(now, fixtureDay(day, now.getTime(), false), prevDay ? previousSession(prevDay, fixtureDay(prevDay, Infinity, true)) : null);
   }
-  const today = sessionOf(day).open === null ? null : await read(day).catch(() => null);
-  let previous: StampPanel["previous"] = null;
-  if (prevDay) {
-    previous = previousSession(prevDay, await read(prevDay).catch(() => null));
-  }
+  // Both days at once: neither read needs the other.
+  const [today, prevRead] = await Promise.all([
+    sessionOf(day).open === null ? null : read(day).catch(() => null),
+    prevDay ? read(prevDay).catch(() => null) : null,
+  ]);
+  const previous: StampPanel["previous"] = prevDay ? previousSession(prevDay, prevRead) : null;
   return stampPanel(now, today, previous);
 }
 
