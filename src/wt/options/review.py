@@ -35,6 +35,8 @@ WINDOWS: dict[str, tuple[str | None, str | None]] = {"old": (None, OLD_RULES_END
                                                      "spread5": (SPREAD5_START, SPREAD5_END),
                                                      "no_oi": (NO_OI_START, NO_OI_END),
                                                      "qqq": (QQQ_START, None)}
+# The window running now: the only one the clone publishes to the dashboard, and only as counts (DEC-0084).
+CURRENT = "qqq"
 
 
 def in_window(rows: Sequence[Mapping[str, Any]], rules: str) -> list[Mapping[str, Any]]:

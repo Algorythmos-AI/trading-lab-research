@@ -125,3 +125,22 @@ def test_no_publisher_without_a_url_a_secret_or_a_shadow_hosts_own_key():
     p = clone_site.publisher_from_env(ENV)
     assert p is not None
     p.close(1)
+
+
+def test_the_published_review_is_the_current_window_counts_only():
+    """DEC-0084: trades from earlier windows are not counted, and no outcome figure or verdict is published."""
+    from wt.options import review
+
+    since = review.WINDOWS[review.CURRENT][0]
+    assert review.CURRENT == "qqq" and since is not None
+    old = [{"trade_id": f"2026-10-2{d}-O-1", "setup": "retest", "symbol": "X", "rop": 1.0, "pnl": 10.0, "counts": True,
+            "exit_reason": "target"} for d in range(1, 9)]
+    new = [{"trade_id": f"{since}-O-{n}", "setup": "rejection", "symbol": "X", "rop": -0.5, "pnl": -5.0, "counts": True,
+            "exit_reason": "stop"} for n in (1, 2)]
+    got = clone_site.window_setups(old + new)
+    assert [s["hyp"] for s in got] == ["HYP-0029", "HYP-0030", "all"]
+    by = {s["hyp"]: s for s in got}
+    assert by["all"]["trades"] == 2 and by["all"]["sessions"] == 1 and by["HYP-0029"]["trades"] == 0
+    for s in got:
+        assert set(s) == {"hyp", "trades", "sessions", "unresolved", "verdict"}
+        assert s["verdict"] == "none"
