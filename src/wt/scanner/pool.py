@@ -31,6 +31,7 @@ from wt.core.clock import et, to_utc_iso
 from wt.core.config import DATA_DIR
 from wt.data.corpactions import SplitFactors, suspect_split
 from wt.data.universe import TailMeta, TailWindowExceeded
+from wt.ops.safeio import atomic_replace
 from wt.scanner.catalyst import best_catalyst, best_catalyst_spec
 from wt.scanner.checklist import atr14, former_runner, overhead_levels, pm_consolidation, trend, window_ok
 from wt.scanner.quality import bar_counts, sip_fallback
@@ -225,6 +226,9 @@ def build_day(d: dt.date, p: dt.date, client, daily: "DailyIndex", universe: set
     return cands, pmb, st
 
 
+PM_COLS = ("symbol", "t", "o", "h", "l", "c", "v")
+
+
 def save_day(d: dt.date, cands: pd.DataFrame, pmb: pd.DataFrame, stats: PoolStats,
              pool_dir: Path | None = None, pm_dir: Path | None = None) -> None:
     pool_dir, pm_dir = pool_dir or POOL_DIR, pm_dir or PM_BARS_DIR
@@ -232,6 +236,10 @@ def save_day(d: dt.date, cands: pd.DataFrame, pmb: pd.DataFrame, stats: PoolStat
     pm_dir.mkdir(parents=True, exist_ok=True)
     out = cands.copy() if len(cands) else pd.DataFrame({"date": [], "symbol": []})
     out.attrs["stats"] = asdict(stats)
-    out.to_parquet(pool_dir / f"{d}.parquet")
-    if len(pmb):
-        pmb[["symbol", "t", "o", "h", "l", "c", "v"]].to_parquet(pm_dir / f"{d}.parquet")
+    # The pool file is what says the day has a pool (the desk, the morning page), so it goes last, once its bars are
+    # in place: a failed bars write leaves no pool, not a pool without its pre-market. Each file is replaced whole.
+    # No bars is an empty file, not a missing one: never this pool beside an earlier run's bars, and never a moment
+    # when an earlier pool stands without its bars.
+    cols = pmb[list(PM_COLS)] if len(pmb) else pd.DataFrame({c: [] for c in PM_COLS})
+    atomic_replace(pm_dir / f"{d}.parquet", lambda p: cols.to_parquet(p))
+    atomic_replace(pool_dir / f"{d}.parquet", lambda p: out.to_parquet(p))
