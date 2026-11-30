@@ -634,8 +634,8 @@ def _systemd_jobs(ctx: Ctx, jobs_cfg: list[dict]) -> dict[str, dict]:
 
 def _cadence(job: Any, now: dt.datetime) -> str:
     """When a job runs, in words, for people: the next Sydney fire of a clock job with its New York slot, or the
-    rhythm of an interval job read from its systemd calendars (wt.ops.schedule.cadence)."""
-    from wt.ops.schedule import cadence
+    rhythm of an interval job read from its systemd calendars (wt.ops.cadence_words.cadence)."""
+    from wt.ops.cadence_words import cadence
     nxt = job.fires_et(now, 8)
     if nxt:
         return f"{nxt[0].astimezone(SYD):%a %H:%M} Sydney ({cadence(job)})"
