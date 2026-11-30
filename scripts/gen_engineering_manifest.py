@@ -278,27 +278,35 @@ def site_crons() -> list[dict[str, str]]:
 
 
 def order_guards() -> list[dict[str, Any]]:
-    """The pre-trade checks, by the names src/wt/risk/pretrade.py adds them under. Read with ast: the trading code is
-    never imported or changed here. ``blocking`` is the third argument of each add(...)."""
+    """The pre-trade checks, by the names src/wt/risk/pretrade.py adds them under, in the order it adds them. Read
+    with ast: the trading code is never imported or changed here. ``blocking`` is the third argument of add(...);
+    ``entry_only`` says the call sits under ``if not protective:`` (a protective order skips it)."""
     tree = ast.parse(_path("src/wt/risk/pretrade.py").read_text())
-    seen: dict[str, bool] = {}
-    for node in ast.walk(tree):
+    found: dict[str, dict[str, Any]] = {}
+
+    def is_not_protective(test: ast.expr) -> bool:
+        return (isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not) and isinstance(test.operand, ast.Name)
+                and test.operand.id == "protective")
+
+    def visit(node: ast.AST, entry_only: bool) -> None:
         if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "add"
                 and len(node.args) >= 3 and isinstance(node.args[0], ast.Constant)
                 and isinstance(node.args[0].value, str) and isinstance(node.args[2], ast.Constant)):
-            seen.setdefault(node.args[0].value, bool(node.args[2].value))
-    if not seen:
+            found.setdefault(node.args[0].value, {"name": node.args[0].value, "blocking": bool(node.args[2].value),
+                                                  "entry_only": entry_only, "line": node.lineno})
+        if isinstance(node, ast.If) and is_not_protective(node.test):
+            for child in node.body:
+                visit(child, True)
+            for child in node.orelse:
+                visit(child, entry_only)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, entry_only)
+
+    visit(tree, False)
+    if not found:
         raise ValueError("src/wt/risk/pretrade.py: no add(...) checks found")
-    order = sorted(seen, key=lambda n: _line_of(tree, n))
-    return [{"name": n, "blocking": seen[n]} for n in order]
-
-
-def _line_of(tree: ast.AST, name: str) -> int:
-    for node in ast.walk(tree):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "add" and node.args
-                and isinstance(node.args[0], ast.Constant) and node.args[0].value == name):
-            return node.lineno
-    return 0
+    return [{k: g[k] for k in ("name", "blocking", "entry_only")} for g in sorted(found.values(), key=lambda g: g["line"])]
 
 
 def build() -> dict[str, Any]:
@@ -364,7 +372,8 @@ def to_schema() -> dict[str, Any]:
             "desks": {"type": "object", "additionalProperties": _obj({"state": _S, "since": _S, "record": _S},
                                                                       "EngineeringDesk")},
             "site_crons": {"type": "array", "items": _obj({"path": _S, "schedule": _S}, "EngineeringCron")},
-            "guards": {"type": "array", "items": _obj({"name": _S, "blocking": _B}, "EngineeringGuard")},
+            "guards": {"type": "array", "items": _obj({"name": _S, "blocking": _B, "entry_only": _B},
+                                                       "EngineeringGuard")},
         }, "EngineeringManifest"),
     }
 

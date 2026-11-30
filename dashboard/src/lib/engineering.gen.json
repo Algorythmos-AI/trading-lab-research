@@ -1044,71 +1044,88 @@
   "guards": [
     {
       "name": "paper lock",
-      "blocking": true
+      "blocking": true,
+      "entry_only": false
     },
     {
       "name": "symbol allowlist",
-      "blocking": true
+      "blocking": true,
+      "entry_only": false
     },
     {
       "name": "sell within long position",
-      "blocking": true
+      "blocking": true,
+      "entry_only": false
     },
     {
       "name": "positive quantity",
-      "blocking": true
+      "blocking": true,
+      "entry_only": false
     },
     {
       "name": "hard quantity cap",
-      "blocking": true
+      "blocking": true,
+      "entry_only": true
     },
     {
       "name": "hard notional cap",
-      "blocking": true
+      "blocking": true,
+      "entry_only": true
     },
     {
       "name": "kill switch off",
-      "blocking": true
+      "blocking": true,
+      "entry_only": true
     },
     {
       "name": "loss latch clear",
-      "blocking": true
+      "blocking": true,
+      "entry_only": true
     },
     {
       "name": "market open",
-      "blocking": true
+      "blocking": true,
+      "entry_only": true
     },
     {
       "name": "entries per day",
-      "blocking": true
+      "blocking": true,
+      "entry_only": true
     },
     {
       "name": "orders per day",
-      "blocking": true
+      "blocking": true,
+      "entry_only": true
     },
     {
       "name": "no duplicate open order",
-      "blocking": true
+      "blocking": true,
+      "entry_only": true
     },
     {
       "name": "flat before entry",
-      "blocking": true
+      "blocking": true,
+      "entry_only": true
     },
     {
       "name": "quote age",
-      "blocking": false
+      "blocking": false,
+      "entry_only": true
     },
     {
       "name": "spread",
-      "blocking": false
+      "blocking": false,
+      "entry_only": true
     },
     {
       "name": "price collar",
-      "blocking": false
+      "blocking": false,
+      "entry_only": true
     },
     {
       "name": "quote available",
-      "blocking": false
+      "blocking": false,
+      "entry_only": true
     }
   ]
 }
