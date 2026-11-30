@@ -149,7 +149,7 @@ export function AccountLimitsPanel({ r }: { r: AccountRisk }) {
       means={`The risk limits from "Rules before every trade", what today has used, and how often each was broken over your last ${sessions} trading day${sessions === 1 ? "" : "s"}.`}
     >
       <div className="grid gap-4">
-        <Table>
+        <Table label="Your limits">
           <TableHeader>
             <TableRow>
               <TableHead>Limit</TableHead>
