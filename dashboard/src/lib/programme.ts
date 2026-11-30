@@ -100,7 +100,7 @@ export function cloneRow(clone: OptionsClone | null): ProgrammeRow {
     tone = "neutral";
     state = "No document";
   } else {
-    lines.push(`Toward the verdict: ${all.trades} of ${CLONE_MIN_TRADES} trades · ${all.sessions} of ${CLONE_MIN_SESSIONS} sessions`);
+    lines.push(`Current trial window: ${all.trades} of ${CLONE_MIN_TRADES} trades · ${all.sessions} of ${CLONE_MIN_SESSIONS} sessions`);
     for (const h of clone?.setups ?? []) {
       if (h.hyp !== "all" && h.verdict !== "none") lines.push(`${h.hyp}: ${h.verdict === "passes" ? "passes its test" : "falsified"}`);
     }

@@ -508,7 +508,9 @@ def test_the_clone_publishes_at_arm_on_the_fill_and_on_the_exit_within_the_sites
     spy = next(g for g in last["gates"] if g["symbol"] == "SPY")
     assert spy["entered"] == 1 and spy["bars"] >= 1
     by = {s["hyp"]: s for s in last["setups"]}
-    assert by["HYP-0029"]["trades"] == 1 and by["HYP-0030"]["trades"] == 0 and by["all"]["verdict"] == "none"
+    # DEC-0084: the published review counts the current trial window only; this 2026-10-19 trade is before it
+    assert by["HYP-0029"]["trades"] == 0 and by["all"]["trades"] == 0 and by["all"]["verdict"] == "none"
+    assert all(set(s) == {"hyp", "trades", "sessions", "unresolved", "verdict"} for s in last["setups"])
     assert any(d["trades"] and d["trades"][0]["state"] == "open" for d in out.docs)        # sent on the fill too
     assert not last["final"] and not last["flatten_required"] and last["latch"] is None
 

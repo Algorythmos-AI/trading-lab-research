@@ -60,11 +60,14 @@ describe("the programme", () => {
 
   it("counts the clone toward its verdict and names a hypothesis that got one", () => {
     const doc = { setups: [{ hyp: "HYP-0029", trades: 4, sessions: 3, verdict: "none" }, { hyp: "all", trades: 6, sessions: 3, verdict: "none" }] } as unknown as OptionsClone;
-    expect(cloneRow(doc)).toMatchObject({ state: "Paper trading", lines: ["Toward the verdict: 6 of 30 trades · 3 of 20 sessions"] });
+    expect(cloneRow(doc)).toMatchObject({ state: "Paper trading", lines: ["Current trial window: 6 of 30 trades · 3 of 20 sessions"] });
     const done = { setups: [{ hyp: "HYP-0029", trades: 31, sessions: 21, verdict: "falsified" }, { hyp: "all", trades: 31, sessions: 21, verdict: "falsified" }] } as unknown as OptionsClone;
     expect(cloneRow(done)).toMatchObject({ state: "Falsified", tone: "bad" });
     expect(cloneRow(done).lines).toContain("HYP-0029: falsified");
     expect(cloneRow(null)).toMatchObject({ state: "No document", tone: "neutral" });
+    // DEC-0084: the trade bar met and the session bar not is still no verdict (31 of 30, 18 of 20 on 2026-11-30)
+    const half = { setups: [{ hyp: "all", trades: 31, sessions: 18, verdict: "none" }] } as unknown as OptionsClone;
+    expect(cloneRow(half)).toMatchObject({ state: "Paper trading", lines: ["Current trial window: 31 of 30 trades · 18 of 20 sessions"] });
   });
 
   it("takes the stopped desks from desks.json, with their records", () => {
