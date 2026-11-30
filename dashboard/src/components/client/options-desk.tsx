@@ -321,6 +321,10 @@ export function OptionsDesk({
   const rules = rulesToday(positions, e, now ?? (positions ? Date.parse(positions.as_of) : 0));
   const [picked, setPicked] = useState<DeskView | null>(manualView ? initialView : null);
   const view: DeskView = picked ?? (live && now !== null ? viewForClock(e.session, halfDay, new Date(now)) : initialView);
+  // Set by choose(); read once the new view has been drawn. A timer started in choose() could run before React redrew
+  // the headers, see focus still inside the desk on the old header, and leave it to fall out when that header went
+  // (desk.spec.ts "the shortcuts still work after choosing a name with the mouse" failed 3 of 11 runs; audit 2026-12-01).
+  const refocusAfterView = useRef(false);
   const [symbol, setSymbol] = useState<string | null>(initialSymbol);
   const [pane, setPane] = useState<DeskPane>(initialPane);
   /** The name the phone's arrows last stepped to, for a screen reader: nothing else on screen would say it. */
@@ -400,6 +404,14 @@ export function OptionsDesk({
     else window.setTimeout(focusHeading, 0);
   };
 
+  // After choose() has redrawn the list for its view (see refocusAfterView): a header that held focus is gone now, so
+  // the keyboard goes to the selected name. Runs after every commit; only acts once per choose().
+  useEffect(() => {
+    if (!refocusAfterView.current) return;
+    refocusAfterView.current = false;
+    if (!frame.current?.contains(document.activeElement) && symbolRef.current) focusName(symbolRef.current);
+  });
+
   // Every way of choosing a name leaves focus on that name. A click on a table cell would otherwise drop focus to
   // the page, and the shortcuts, which only hear keys from inside the desk, would go quiet. The arrows that step
   // through the names on a phone keep the focus themselves (`stepFromBar`), so they can be pressed again.
@@ -447,11 +459,9 @@ export function OptionsDesk({
     // A view is a set of columns for the list. On a phone with a name open the list is behind it, so bring it
     // back: otherwise choosing a view would change nothing the reader can see.
     if (pane === "name" && onPhone()) return show("names");
-    // Changing view replaces the column headers. If focus was on one, it is gone once they redraw: put it on the
-    // selected name, so the keyboard keeps working.
-    window.setTimeout(() => {
-      if (!frame.current?.contains(document.activeElement) && symbolRef.current) focusName(symbolRef.current);
-    }, 0);
+    // Changing view replaces the column headers. If focus was on one, it is gone once they redraw: the effect below
+    // puts it on the selected name after that redraw, so the keyboard keeps working.
+    refocusAfterView.current = true;
   };
   const step = (by: number, focus = true): string | null => {
     if (ordered.length === 0) return null;
