@@ -1,7 +1,7 @@
 # DEC-0086: Gap Hunter v2, the pre-market momentum rule
 
-- **Status: PROPOSED on 2026-12-02.** The owner accepts it by merging the pull request that changes this line to
-  ACCEPTED, with the owner readings set as he chooses.
+- **Status: ACCEPTED on 2026-12-02.** The owner accepted it by merging the pull request that changed this line
+  from PROPOSED (2026-12-02) with the owner readings as revised in "Owner readings: checked against the evidence". His words in chat: "Those 5 written are good", then "merge all of them".
 - **What it settles:** how Gap Hunter finds its name, when it may enter, its two entries, its exits and its day limits.
 - **What it changes:**
   - It replaces DEC-0068's selection and entries, and DEC-0076's rotation, as the rule Gap Hunter trades.

@@ -2,7 +2,7 @@ id: HYP-0076
 trial: "GAP-HUNTER-V2"
 family: S                       # the stock desk's paper book (DEC-0066): forward-only paper trials, counted apart from the global 87; total 5
 spec: none                      # the rule is DEC-0086 "The rule (frozen)"
-status: pre-registered          # DEC-0086 (PROPOSED 2026-12-02). Not blind to the method's own published sessions (DEC-0086 "Disclosure"); no result of this rule was seen
+status: pre-registered          # DEC-0086 (ACCEPTED 2026-12-02). Not blind to the method's own published sessions (DEC-0086 "Disclosure"); no result of this rule was seen
 arm: paper                      # switched on directly, no shadow (owner, 2026-12-02); starts on DEC-0085's switch date at the earliest
 statement: "On the DEC-0085 universe, trading the highest-ranked of the top three qualifying % gainers that has a trigger between 07:00 and 09:30 New York time with DEC-0086's two entries, exits and day limits in the US$600 book has positive mean R per closed trade after the fills the paper broker actually gives."
 rule: gap_hunter_v2             # DEC-0086 "The rule (frozen)"
