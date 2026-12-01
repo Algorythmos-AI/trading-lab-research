@@ -498,6 +498,9 @@ export interface ReadDeps {
 
 const readDeps = (): ReadDeps => ({ list: listPaths, read: readText });
 
+/** How many stamp reads one day's read keeps in flight. */
+export const READ_CONCURRENCY = 16;
+
 /** Every stamp stored for a New York day (YYYY-MM-DD), malformed ones skipped and counted, with the chain's inputs. */
 export async function readBoardFeedDay(day: string, over: Partial<ReadDeps> = {}): Promise<BoardFeedDay> {
   const deps = { ...readDeps(), ...over };
@@ -506,27 +509,34 @@ export async function readBoardFeedDay(day: string, over: Partial<ReadDeps> = {}
     .map((p) => p.pathname)
     .filter((p) => p.startsWith(prefix))
     .sort();
+  // One read per minute of the session: read them READ_CONCURRENCY at a time, then judge them in key order. Read one
+  // after another, a full day took ~400 round trips in series (the Feeds page waited 18-22 s for two days).
+  const minutes = paths.map((p) => {
+    if (p === manifestKey(day)) return { p, hhmm: undefined, minute: null, manifest: true };
+    const hhmm = /^(\d{4})\.json$/.exec(p.slice(prefix.length))?.[1];
+    const m = hhmm ? minuteOf(hhmm) : null;
+    return { p, hhmm, minute: m === null ? null : nyInstant(day, m), manifest: false };
+  });
+  const got = await mapLimit(minutes, READ_CONCURRENCY, (x) =>
+    x.manifest || x.minute !== null ? deps.read(x.p) : Promise.resolve(null),
+  );
   const stamps: BoardFeedDay["stamps"] = [];
   const bodies: ChainBody[] = [];
   let malformed = 0;
   let manifest: BoardFeedManifest | null = null;
-  for (const p of paths) {
-    if (p === manifestKey(day)) {
-      const got = await deps.read(p);
-      manifest = got ? parseManifest(got.text) : null;
-      continue;
+  minutes.forEach(({ hhmm, minute, manifest: isManifest }, i) => {
+    const read = got[i] ?? null;
+    if (isManifest) {
+      manifest = read ? parseManifest(read.text) : null;
+      return;
     }
-    const hhmm = /^(\d{4})\.json$/.exec(p.slice(prefix.length))?.[1];
-    const m = hhmm ? minuteOf(hhmm) : null;
-    const minute = m === null ? null : nyInstant(day, m);
-    const got = minute === null ? null : await deps.read(p);
-    if (got && minute !== null) bodies.push({ minute, text: got.text });
-    const stamp = got ? parseStamp(got.text) : null;
+    if (read && minute !== null) bodies.push({ minute, text: read.text });
+    const stamp = read ? parseStamp(read.text) : null;
     if (!hhmm || minute === null || !stamp) {
       malformed++;
-      continue;
+      return;
     }
     stamps.push({ minute, hhmm, feed: stamp.feed, answered: stamp.answered, deployment: stamp.deployment, at: stamp.at });
-  }
+  });
   return { stamps, malformed, bodies, manifest, nextOpen: nextOpenAfter(day) };
 }

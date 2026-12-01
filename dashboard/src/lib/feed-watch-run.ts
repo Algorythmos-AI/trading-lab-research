@@ -429,20 +429,22 @@ export async function loadPageFeeds(src: PageFeedSources, now: Date, table: read
   const dry = fixtureMode();
   const paths = [...new Set(rows.flatMap((f) => (f.type === "doc" ? [f.path] : [])))];
   const kinds = [...new Set(rows.flatMap((f) => (f.type === "refusal" ? [f.kind] : f.type === "doc" && f.ingest_kind ? [f.ingest_kind] : [])))];
-  const docs: Record<string, Read<unknown>> = Object.fromEntries(
-    await Promise.all(
+  const wantShadow = rows.some((f) => f.type === "shadow") && shadowWindow(now.getTime()) !== null;
+  // The documents, the refusal records and the shadow read need nothing from each other: read them together (they
+  // were read one group after another, which put several store round trips in series on every page that has a strip).
+  const [docEntries, refusalEntries, shadow] = await Promise.all([
+    Promise.all(
       paths.map(async (p) => {
         const mine = fromResult(src.loaded?.[p]);
         if (mine) return [p, mine] as const;
         return [p, dry ? ({ status: "missing" } as const) : await readJson(readTextIfChanged(p).then((r) => r?.text ?? null))] as const;
       }),
     ),
-  );
-  const refusals: FeedInputs["refusals"] = Object.fromEntries(
-    await Promise.all(kinds.map(async (k) => [k, dry ? ({ status: "missing" } as const) : await readValue(readRefusalFromStore(k))] as const)),
-  );
-  const wantShadow = rows.some((f) => f.type === "shadow") && shadowWindow(now.getTime()) !== null;
-  const shadow: FeedInputs["shadow"] = !wantShadow ? null : dry ? { status: "missing" } : await readValue(readShadowFromStore(now.getTime()));
+    Promise.all(kinds.map(async (k) => [k, dry ? ({ status: "missing" } as const) : await readValue(readRefusalFromStore(k))] as const)),
+    !wantShadow ? null : dry ? ({ status: "missing" } as const) : readValue(readShadowFromStore(now.getTime())),
+  ]);
+  const docs: Record<string, Read<unknown>> = Object.fromEntries(docEntries);
+  const refusals: FeedInputs["refusals"] = Object.fromEntries(refusalEntries);
   const stamped = stampInputs({ docs, refusals, shadow }, table);
   return dry ? feedVariant(stamped, await fixtureFlags(), now.getTime()) : stamped;
 }

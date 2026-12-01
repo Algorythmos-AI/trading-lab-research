@@ -16,7 +16,7 @@ import re
 import statistics
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -122,19 +122,13 @@ def read_decisions(path: Path) -> list[dict[str, Any]]:
     return out
 
 
-def _figures(name: str, f: Mapping[str, Any]) -> dict[str, Any]:
-    ci = [f.get("ci_session"), f.get("ci_trade")]
-    return {
-        "hyp": HYP.get(name, "all"), "trades": int(f.get("trades", 0)), "sessions": int(f.get("sessions", 0)),
-        "unresolved": int(f.get("unresolved", 0)), "win_rate": _num(f.get("win_rate")), "mean_rop": _num(f.get("mean_rop")),
-        "ci_session": [_num(x) for x in ci[0]] if ci[0] else None, "ci_trade": [_num(x) for x in ci[1]] if ci[1] else None,
-        "first_half_mean": _num(f.get("first_half_mean")), "second_half_mean": _num(f.get("second_half_mean")),
-        "profit_factor": _num(f.get("profit_factor")), "expectancy_usd": _num(f.get("expectancy_usd"), 2),
-        "total_usd": _num(f.get("total_usd"), 2), "max_drawdown_usd": _num(f.get("max_drawdown_usd"), 2),
-        "longest_losing_streak": int(f.get("longest_losing_streak", 0)), "mfe_captured": _num(f.get("mfe_captured")),
-        "exits": {c: int(n) for k, n in (f.get("exits") or {}).items() if (c := _code(k)) is not None},
-        "verdict": f.get("verdict") if f.get("verdict") in ("none", "falsified", "passes") else "none",
-    }
+def window_setups(done: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The published review: the current trial window's trades only, counts only, never a verdict (DEC-0084).
+
+    The window's verdict comes from its report (the nightly review), not from this live document."""
+    return [{"hyp": HYP.get(name, "all"), "trades": int(f.get("trades", 0)), "sessions": int(f.get("sessions", 0)),
+             "unresolved": int(f.get("unresolved", 0)), "verdict": "none"}
+            for name, f in review.review(review.in_window(done, review.CURRENT)).items()]
 
 
 def build(r: Any, now: dt.datetime, run_id: str, final: bool = False) -> dict[str, Any]:
@@ -168,7 +162,7 @@ def build(r: Any, now: dt.datetime, run_id: str, final: bool = False) -> dict[st
         "gates": [{"symbol": root, "bars": n["bars"], "setups": n["setups"], "entered": n["entered"],
                    "refused_by": {c: v for g, v in sorted(n["refused_by"].items()) if (c := _code(g)) is not None}}
                   for root, n in sorted(gates.items()) if _SYMBOL.match(root)],
-        "setups": [_figures(name, f) for name, f in review.review(done).items()],
+        "setups": window_setups(done),
     }
 
 

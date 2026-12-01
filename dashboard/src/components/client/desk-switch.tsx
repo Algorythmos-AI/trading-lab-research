@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { HoverLink } from "@/components/client/hover-link";
 import { usePathname } from "next/navigation";
 import { DESK_HOME, DESK_LABEL, DESKS, deskOfPath } from "@/lib/desk";
 import { cn } from "@/lib/utils";
@@ -11,7 +11,7 @@ export function DeskSwitch() {
   return (
     <nav aria-label="Desk" className="bg-muted inline-flex rounded-md p-0.5">
       {DESKS.map((d) => (
-        <Link
+        <HoverLink
           key={d}
           href={DESK_HOME[d]}
           aria-current={d === active ? "true" : undefined}
@@ -21,7 +21,7 @@ export function DeskSwitch() {
           )}
         >
           {DESK_LABEL[d]}
-        </Link>
+        </HoverLink>
       ))}
     </nav>
   );

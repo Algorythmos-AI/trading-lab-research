@@ -22,6 +22,7 @@ import {
   nextOpenAfter,
   probeSpy,
   readBoardFeedDay,
+  READ_CONCURRENCY,
   resetStampWarnings,
   STAMP_TIMEOUT_MS,
   type StampDeps,
@@ -928,5 +929,30 @@ describe("readBoardFeedDay", () => {
     expect(got.bodies[0]!.minute).toBe(Date.parse("2026-11-12T14:31:00Z"));
     expect(got.manifest).toEqual(manifest);
     expect(got.nextOpen).toBe(Date.parse("2026-11-13T14:30:00Z"));
+  });
+
+  it("reads a full day's stamps several at a time, never more than READ_CONCURRENCY, and keeps them in key order", async () => {
+    const day = "2026-11-12";
+    const keys: string[] = [];
+    for (let m = 9 * 60 + 30; m < 16 * 60; m++) keys.push(`desk/feeds/board/${day}/${String(Math.floor(m / 60)).padStart(2, "0")}${String(m % 60).padStart(2, "0")}.json`);
+    const stamp = (i: number) => JSON.stringify({ v: 1, feed: i % 2 ? "sip" : "iex", answered: "ok", at: "2026-11-12T14:31:00Z", deployment: null, commit: null, prev: null });
+    let inFlight = 0;
+    let peak = 0;
+    const got = await readBoardFeedDay(day, {
+      // listed out of order on purpose; reads finish out of order too
+      list: async () => [...keys].reverse().map((pathname) => ({ pathname })),
+      read: async (p) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, (keys.indexOf(p) * 7) % 5));
+        inFlight--;
+        return { text: stamp(keys.indexOf(p)) };
+      },
+    });
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(READ_CONCURRENCY);
+    expect(got.stamps.map((s) => s.hhmm)).toEqual(keys.map((k) => k.slice(-9, -5)));
+    expect(got.bodies.map((b) => b.text)).toEqual(keys.map((_, i) => stamp(i)));
+    expect(got.malformed).toBe(0);
   });
 });

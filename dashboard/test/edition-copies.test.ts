@@ -519,7 +519,7 @@ describe("the reader is wired to nothing yet", () => {
     expect(scanned.length).toBeGreaterThan(50);
     expect(scanned.filter(importsReader).map((f) => relative(ROOT, f))).toEqual([]);
     expect(files(join(ROOT, "src")).filter(importsReader).map((f) => relative(ROOT, f))).toEqual([]);
-  });
+  }, 30_000); // parses every source file: ~2 s alone, past the 5 s default on a loaded machine (audit 2026-12-01, F9)
 
   it("the scan sees an import when there is one", () => {
     expect(specifiers(join(ROOT, "src/lib/ingest.ts"))).toContain("./edition-copy");

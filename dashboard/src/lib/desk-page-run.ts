@@ -267,7 +267,19 @@ export async function lastLoggedSlot(deps: EvalStatusDeps, now: number): Promise
   if (!day) return null;
   const latest = settledSlotEnd(now);
   const due = expectedSlots(day).filter((s) => s <= latest).reverse();
-  for (const s of due.slice(0, STATUS_PROBES)) if (await deps.exists(serverLogPath(day, s))) return s;
+  // The newest slot first (one head() when all is well), then the rest at once: at most two round trips instead of up
+  // to STATUS_PROBES in series. The newest that exists wins, and a probe that failed before it still throws, in order.
+  const probes = due.slice(0, STATUS_PROBES);
+  if (probes.length === 0) return null;
+  if (await deps.exists(serverLogPath(day, probes[0]!))) return probes[0]!;
+  const rest = probes.slice(1);
+  const seen = await Promise.all(
+    rest.map((s) => deps.exists(serverLogPath(day, s)).then((found) => ({ found }), (error: unknown) => ({ error }))),
+  );
+  for (const [i, r] of seen.entries()) {
+    if ("error" in r) throw r.error;
+    if (r.found) return rest[i]!;
+  }
   return null;
 }
 

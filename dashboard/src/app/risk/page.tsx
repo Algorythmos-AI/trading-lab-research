@@ -179,7 +179,7 @@ function WindowsPanel({ s, now }: { s: Snapshot; now: Date }) {
       {windows.length === 0 ? (
         <Empty title="No trading window published ahead" />
       ) : (
-        <Table>
+        <Table label="Expected activity windows">
           <TableHeader>
             <TableRow>
               <TableHead>Session</TableHead>
