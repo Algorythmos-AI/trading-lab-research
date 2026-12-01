@@ -113,7 +113,8 @@ def _same(a: Order, b: Order) -> bool:
     def r(x: float | None) -> float | None:
         return None if x is None else round(float(x), 2)
     return (a.symbol == b.symbol and a.side == b.side and int(a.qty) == int(b.qty) and a.type == b.type
-            and r(a.limit_price) == r(b.limit_price) and r(a.stop_price) == r(b.stop_price))
+            and r(a.limit_price) == r(b.limit_price) and r(a.stop_price) == r(b.stop_price)
+            and bool(a.extended_hours) == bool(b.extended_hours))
 
 
 class OMS:

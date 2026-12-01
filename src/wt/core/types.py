@@ -33,6 +33,8 @@ class Order:
     filled_qty: int = 0
     avg_fill_price: float | None = None
     broker_id: str | None = None
+    extended_hours: bool = False   # eligible to fill before 09:30 and after 16:00: a limit order with tif day or gtc
+    #                                only (the broker refuses any other); a plain order waits for the regular session
 
 
 @dataclass
