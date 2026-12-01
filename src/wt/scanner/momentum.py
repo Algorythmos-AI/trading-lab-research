@@ -1,0 +1,184 @@
+"""Gap Hunter v2's scan (DEC-0086 "The scan", HYP-0076): which names qualify at a minute, and which are candidates.
+
+Pure functions over what the runner has read for one name at one minute (`Reading`). Nothing here fetches data,
+reads a clock or places an order; `wt.live.scan_s` builds the readings and `wt.live.runner_s` acts on them.
+
+A name qualifies when every rule holds, in the record's order (each failure has its own code, journaled as a count):
+
+  price      the last price is between US$2.00 and US$20.00
+  change     up at least +30% on the prior regular-session close (on the session's split basis)
+  rvol       today's volume from 04:00 to this minute is at least 5x the mean volume of the same window over the prior
+             20 sessions, on the session's split basis (DEC-0085). `rvol_unknown`: no prior session had bars
+  volume     today's volume so far is at least 1,000,000 shares
+  float      shares outstanding, on the split basis, at most 10M. An unknown count is not a failure here: see below
+  spread     the quoted spread at most 1.5% of the price, and at most US$0.10 when the price is under US$10.
+             `spread_unknown`: no two-sided quote
+  buyout     not a buyout by DEC-0081's reading (the forward news source). `buyout_unknown`: the news could not be read
+  offering   not (an offering prospectus filed in the last 30 sessions and up less than +50%). An unreadable filing
+             history is journaled (`offering_unknown`) and does not fail the name: a name with no SEC filer number is
+             also the name with an unknown float, which the record admits at rank 1
+  back_side  not (the day's high made before 07:00 and the price more than 25% under it)
+  vwap       the price at or above the session VWAP from 04:00
+
+Ranking (`candidates`): the qualifying names by % change, dollar volume breaking a tie, then by symbol so the order
+never depends on the order the names were read in. The top three ranks are the candidates. A name with an unknown
+float is a candidate only at rank 1 with relative volume of at least 50x, and trades at half size; at rank 2 or 3 it
+is dropped and its place is not refilled by rank 4 (the record's top three are ranks, not a count to fill).
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+PRICE = (2.0, 20.0)
+CHANGE_MIN = 0.30
+RVOL_MIN = 5.0
+RVOL_SESSIONS = 20
+RVOL_BASE_FLOOR = 1_000.0           # a baseline mean under this many shares is read as this many (as K-22 floors it)
+VOLUME_MIN = 1_000_000.0
+FLOAT_MAX = 10_000_000.0
+UNKNOWN_FLOAT_RANK = 1
+UNKNOWN_FLOAT_RVOL_MIN = 50.0
+UNKNOWN_FLOAT_SIZE = 0.5
+SPREAD_PCT_MAX = 0.015
+SPREAD_ABS_UNDER_10 = 0.10
+OFFERING_SESSIONS = 30
+OFFERING_STRONG = 0.50
+BACK_SIDE_BEFORE_MIN = 7 * 60       # minutes of the New York day: 07:00
+BACK_SIDE_DROP = 0.25
+TOP_N = 3
+EPS = 1e-9
+
+RULES = ("price", "change", "rvol", "volume", "float", "spread", "buyout", "offering", "back_side", "vwap")
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What is known about one name at one minute. Prices in US$, volumes in shares on the session's basis.
+
+    `rvol`: None when no baseline exists. `float_shares`: None when unknown. `buyout`: True, False, or None when the
+    news could not be read. `offering_recent`: an offering prospectus in the last 30 sessions (None: unreadable).
+    `hod_min`: the minute of the New York day at which the day's high (from 04:00) was made."""
+    symbol: str
+    last: float
+    prev_close: float
+    volume: float
+    dollar_volume: float
+    rvol: float | None
+    float_shares: float | None
+    bid: float | None
+    ask: float | None
+    buyout: bool | None
+    offering_recent: bool | None
+    hod: float
+    hod_min: int
+    vwap: float
+
+    @property
+    def change(self) -> float:
+        return self.last / self.prev_close - 1.0 if self.prev_close > 0 else float("nan")
+
+
+def rvol_tod(today: float, baseline: Sequence[float]) -> float | None:
+    """Relative volume by time of day: today's 04:00-to-now volume over the mean of the same window in the prior
+    sessions given (the last RVOL_SESSIONS of them; already on the session's split basis). None with no baseline."""
+    base = [float(x) for x in list(baseline)[-RVOL_SESSIONS:] if math.isfinite(float(x))]
+    if not base:
+        return None
+    return float(today) / max(sum(base) / len(base), RVOL_BASE_FLOOR)
+
+
+def spread_ok(last: float, bid: float | None, ask: float | None) -> bool | None:
+    """Scan rule 6. None when there is no two-sided quote."""
+    if bid is None or ask is None or bid <= 0 or ask < bid:
+        return None
+    s = ask - bid
+    if s > SPREAD_PCT_MAX * last + EPS:
+        return False
+    return not (last < 10.0 and s > SPREAD_ABS_UNDER_10 + EPS)
+
+
+def failures(r: Reading) -> list[str]:
+    """Every rule the name fails at this minute, as codes in the record's order (empty: it qualifies). An unknown
+    float is not among them; `offering_unknown` is a note, not a failure (see the module docstring)."""
+    out: list[str] = []
+    if not (PRICE[0] - EPS <= r.last <= PRICE[1] + EPS):
+        out.append("price")
+    ch = r.change
+    if not (math.isfinite(ch) and ch >= CHANGE_MIN - EPS):
+        out.append("change")
+    if r.rvol is None:
+        out.append("rvol_unknown")
+    elif r.rvol < RVOL_MIN - EPS:
+        out.append("rvol")
+    if r.volume < VOLUME_MIN - EPS:
+        out.append("volume")
+    if r.float_shares is not None and r.float_shares > FLOAT_MAX + EPS:
+        out.append("float")
+    sp = spread_ok(r.last, r.bid, r.ask)
+    if sp is None:
+        out.append("spread_unknown")
+    elif not sp:
+        out.append("spread")
+    if r.buyout is None:
+        out.append("buyout_unknown")
+    elif r.buyout:
+        out.append("buyout")
+    if r.offering_recent and math.isfinite(ch) and ch < OFFERING_STRONG - EPS:
+        out.append("offering")
+    if r.hod_min < BACK_SIDE_BEFORE_MIN and r.last < r.hod * (1.0 - BACK_SIDE_DROP) - EPS:
+        out.append("back_side")
+    if r.last < r.vwap - EPS:
+        out.append("vwap")
+    return out
+
+
+@dataclass(frozen=True)
+class Candidate:
+    rank: int
+    reading: Reading
+    size: float                         # 1.0, or UNKNOWN_FLOAT_SIZE for an unknown float at rank 1
+
+    @property
+    def symbol(self) -> str:
+        return self.reading.symbol
+
+
+@dataclass(frozen=True)
+class Scan:
+    """One minute's scan: the qualifying names in rank order, the candidates, and the failure counts."""
+    qualifying: tuple[Reading, ...]
+    candidates: tuple[Candidate, ...]
+    failed: dict[str, int]
+    notes: dict[str, int]
+
+
+def rank_key(r: Reading) -> tuple[float, float, str]:
+    return (-r.change, -r.dollar_volume, r.symbol)
+
+
+def scan(readings: Iterable[Reading]) -> Scan:
+    """Qualify every reading, rank the qualifying names and choose the candidates."""
+    qual: list[Reading] = []
+    failed: dict[str, int] = {}
+    notes: dict[str, int] = {}
+    for r in readings:
+        why = failures(r)
+        for k in why:
+            failed[k] = failed.get(k, 0) + 1
+        if r.offering_recent is None:
+            notes["offering_unknown"] = notes.get("offering_unknown", 0) + 1
+        if not why:
+            qual.append(r)
+    qual.sort(key=rank_key)
+    cands: list[Candidate] = []
+    for i, r in enumerate(qual[:TOP_N], start=1):
+        if r.float_shares is None:
+            if i == UNKNOWN_FLOAT_RANK and r.rvol is not None and r.rvol >= UNKNOWN_FLOAT_RVOL_MIN - EPS:
+                cands.append(Candidate(i, r, UNKNOWN_FLOAT_SIZE))
+            else:
+                notes["float_unknown_dropped"] = notes.get("float_unknown_dropped", 0) + 1
+            continue
+        cands.append(Candidate(i, r, 1.0))
+    return Scan(tuple(qual), tuple(cands), dict(sorted(failed.items())), dict(sorted(notes.items())))
