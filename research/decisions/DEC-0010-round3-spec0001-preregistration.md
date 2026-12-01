@@ -85,3 +85,13 @@ G1 results are not re-run. Their conclusions stand with these caveats.
 - **The catalyst classifier's final accuracy** is set by EXP-0015a: 84% decision level on the fresh sample (n = 50, 95% CI roughly 71–93%), below the 85% CAT-01 target, which stays open. Set F filters on the catalyst, so its results carry this error rate; Set P only tags it. The misses lean two ways: company announcements the classifier calls `none`, and SPAC commentary it calls `unconfirmed_rumor`. Any fix is a new pre-registered change, not part of round 3.
 - **Survivorship:** Alpaca's inactive-asset list is incomplete (DEC-0003).
 - **Small Set F:** the whole checklist is strict, so Set F n is expected to be small (the 2025-09-22/23 pools had 0 Tier-2 names).
+
+## Dated note, 2026-12-02: the forward pools' universe is corrected (DEC-0085)
+
+From DEC-0085's switch date, the forward pools that round 3's trials read are built over the corrected stock universe:
+- ordinary and depositary shares are admitted;
+- names new to the universe get daily history;
+- relative-volume baselines and share counts are read on the session's split basis.
+
+Wherever a round-3 forward result is read, the sessions before and after the switch date are reported apart.
+Nothing frozen in this record changes.

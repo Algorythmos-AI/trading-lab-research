@@ -1,0 +1,11 @@
+id: HYP-0076
+trial: "GAP-HUNTER-V2"
+family: S                       # the stock desk's paper book (DEC-0066): forward-only paper trials, counted apart from the global 87; total 5
+spec: none                      # the rule is DEC-0086 "The rule (frozen)"
+status: pre-registered          # DEC-0086 (PROPOSED 2026-12-02). Not blind to the method's own published sessions (DEC-0086 "Disclosure"); no result of this rule was seen
+arm: paper                      # switched on directly, no shadow (owner, 2026-12-02); starts on DEC-0085's switch date at the earliest
+statement: "On the DEC-0085 universe, trading the highest-ranked of the top three qualifying % gainers that has a trigger between 07:00 and 09:30 New York time with DEC-0086's two entries, exits and day limits in the US$600 book has positive mean R per closed trade after the fills the paper broker actually gives."
+rule: gap_hunter_v2             # DEC-0086 "The rule (frozen)"
+frozen: {window: ["07:00", "09:30"], extension_to: "10:00", extension_needs: [realised_pnl_above_zero], flat_by: "10:00", price: [2.0, 20.0], change_min: 0.30, rvol_min: 5.0, rvol_basis: same_window_prior_20_sessions_split_basis, volume_min: 1000000, float_max: 10000000, unknown_float: {rank: 1, rvol_min: 50.0, size: 0.5}, spread_max: {pct: 0.015, cents_under_10: 0.10}, candidates: top_3_by_change, take: highest_ranked_with_trigger, positions_max: 1, entries: [m1_first_pullback, m2_level_break], risk_per_share: {min: 0.03, max_pct: 0.05}, risk_budget: 0.010, entries_per_day: 4, entries_per_name: 2, unit: closed_trade, measure: mean_R, interval: [2.5, 97.5], resample_unit: session, resamples: 10000, seed: 20261202, too_few: {trades: 30, sessions: 20}}
+config: research/experiments/EXP-0059-gap-hunter-v2-premarket/config.yaml
+evidence: {decision: DEC-0086, data: DEC-0085, experiments: [EXP-0059-gap-hunter-v2-premarket]}
