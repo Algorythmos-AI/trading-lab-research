@@ -60,7 +60,8 @@ from wt.core.clock import ET, et, to_utc_iso  # noqa: E402
 from wt.core.config import DATA_DIR, FORWARD_LEDGER, FORWARD_WATCHLIST_DIR, ROOT, load_yaml  # noqa: E402
 from wt.data.alpaca import SIP_DELAY_MIN, AlpacaREST  # noqa: E402
 from wt.data.edgar import SharesOutstanding  # noqa: E402
-from wt.data.universe import DAILY, TailMeta, TailWindowExceeded, load_daily, load_daily_tail, tail_rows_for  # noqa: E402
+from wt.data.universe import (DAILY, TailMeta, TailWindowExceeded, load_daily, load_daily_tail,  # noqa: E402
+                              stock_universe, tail_rows_for)
 from wt.ops.alerts import Alerts, count, day, say, word  # noqa: E402
 from wt.ops.locks import job_lock  # noqa: E402
 from wt.ops.safeio import atomic_replace  # noqa: E402
@@ -235,7 +236,7 @@ class Context:
 
     @functools.cached_property
     def shares(self) -> SharesOutstanding:
-        return SharesOutstanding()
+        return SharesOutstanding(split_factors=lambda: self.splits.sf)     # on the session's share basis (DEC-0085)
 
     @functools.cached_property
     def spec(self) -> dict:
@@ -560,21 +561,47 @@ def update_days(chunks: Path, pending: list[dt.date], n: int = REFRESH_DAYS) -> 
     return sorted(set(pending) | set(sorted(have | set(pending))[-n:]))
 
 
+def update_symbols(chunks: Path) -> tuple[list[str], list[str]]:
+    """(base, new): the symbols of every base chunk (any chunk_*.parquet but chunk_zupd_*, so backfill_daily's
+    chunks count), and the active names of the stock universe (wt.data.universe.stock_universe, DEC-0085) that no
+    base chunk holds yet. Before DEC-0085 only the base chunks were fetched, so a name admitted to the universe
+    never got a daily row, and the pool (which needs the prior day's row) never saw it."""
+    base: set[str] = set()
+    for f in base_chunks(chunks):
+        base |= set(pd.read_parquet(f, columns=["symbol"]).symbol)
+    assets = chunks.parent / "assets.parquet"
+    new = stock_universe(pd.read_parquet(assets), active_only=True) - base if assets.exists() else set()
+    return sorted(base), sorted(new)
+
+
+def base_chunks(chunks: Path) -> list[Path]:
+    return sorted(f for f in chunks.glob("chunk_*.parquet") if not f.name.startswith("chunk_zupd_"))
+
+
 def update_daily(a: AlpacaREST, pending: list[dt.date], now: dt.datetime | None = None) -> list[dt.date]:
     """Fetch each pending session's daily bars into chunks/chunk_zupd_<d>.parquet, and fetch the newest REFRESH_DAYS
     update chunks again, each replaced atomically. The first fetch runs ~20 minutes after the close, before late
     prints and vendor corrections settle, so it must not be the only one; a base rebuild still wins over any update
     chunk (load_daily). Returns the pending sessions whose bars are on disk. A failed fetch keeps the chunk that
-    was there; a pending session without one is logged and retried next run."""
+    was there; a pending session without one is logged and retried next run.
+
+    The names newly in the universe (update_symbols) are fetched in their own batches after the base names: they
+    have never been fetched before, so a failure among them is logged and leaves the day's base rows in place."""
     now = now or dt.datetime.now(ET)
     chunks = DAILY.parent / "chunks"
-    syms = sorted(set(pd.concat([pd.read_parquet(x, columns=["symbol"]) for x in chunks.glob("chunk_0*.parquet")]).symbol))
+    syms, extra = update_symbols(chunks)
     ready = []
     for d in update_days(chunks, pending):
         f = chunks / f"chunk_zupd_{d}.parquet"
         try:
             end = daily_end(d, now)
             parts = [a.bars(syms[i:i + 200], "1Day", d.isoformat(), end) for i in range(0, len(syms), 200)]
+            for i in range(0, len(extra), 200):
+                try:
+                    parts.append(a.bars(extra[i:i + 200], "1Day", d.isoformat(), end))
+                except Exception as e:  # noqa: BLE001 — new names never cost the day's base rows
+                    print(d, f"daily update: {min(200, len(extra) - i)} new universe names failed:", repr(e)[:200],
+                          flush=True)
             atomic_replace(f, pd.concat(parts, ignore_index=True).to_parquet)
         except Exception as e:  # noqa: BLE001 — without the day's bars nothing can run; retried next run
             print(d, "daily update failed:", repr(e)[:200], flush=True)
@@ -634,7 +661,7 @@ def run_watchlist_flag(a, d, sessions, daily, splits: SplitStore, tail: TailMeta
     start = sessions[max(0, sessions.index(d) - CANDIDATE_LOOKBACK)]
     if tail is not None and not tail.covers(start):          # build_candidates filters the raw frame by date
         raise TailWindowExceeded(f"watchlist {d}: the tail load holds every symbol only from {tail.complete_from}")
-    cache, so = PMCache(since=sessions[0]), SharesOutstanding()
+    cache, so = PMCache(since=sessions[0]), SharesOutstanding(split_factors=lambda: splits.sf)   # DEC-0085
     cands = build_candidates(d, daily, sessions, a, cache, so, with_quotes=True, causal=True,
                              split_refresh=lambda syms: splits.refresh(syms, d, split_like=syms))
     cache.save()

@@ -6,6 +6,7 @@ which flatters long-momentum results. Reported in every G1 report.
 """
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import re
 from collections.abc import Iterable, Mapping
@@ -17,9 +18,16 @@ import pandas as pd
 
 from wt.core.config import DATA_DIR  # noqa: E402
 from wt.data.alpaca import AlpacaREST  # noqa: E402
+from wt.ops.safeio import atomic_replace  # noqa: E402
 
 LISTED = {"NASDAQ", "NYSE", "AMEX"}
-FUND_RX = re.compile(r"\b(ETF|ETN|Funds?|Index|Shares|Trust|Notes?|Warrants?|Rights?|Units?|Preferred|Depositary|Acquisition Corp)\b", re.I)
+# Names that are not an operating company's common equity. Bare "Shares" and "Depositary" are NOT in it (DEC-0085):
+# they matched every "Ordinary Shares", "American Depositary Shares" and "Common Shares" name, so most foreign-listed
+# small caps were dropped as funds. Preferred stock is still out by its own words: Preferred, Preference, Prfrd,
+# (Non-)Cumulative, Perpetual, or a depositary share that is a fraction ("1/1,000th interest") of one.
+FUND_RX = re.compile(r"\b(ETF|ETN|Funds?|Index|Trust|Notes?|Warrants?|Rights?|Units?|Preferred|Preference|Prfrd|"
+                     r"Cumulative|Perpetual|Acquisition Corp)\b"
+                     r"|\b1\s?/\s?[\d,\s]*\d(?:st|nd|rd|th)?\s+(?:of|interest|int)\b", re.I)
 DAILY = DATA_DIR / "daily" / "equities_daily.parquet"
 ASSETS = DATA_DIR / "daily" / "assets.parquet"
 
@@ -30,20 +38,42 @@ def build_assets(a: AlpacaREST) -> pd.DataFrame:
         for x in a.assets(status):
             if x["exchange"] in LISTED:
                 rows.append({"symbol": x["symbol"], "name": x["name"], "exchange": x["exchange"], "status": status,
-                             "is_fund_like": bool(FUND_RX.search(x["name"] or "")),
+                             "is_fund_like": fund_like(x["name"]),
                              "has_dot": "." in x["symbol"] or "/" in x["symbol"]})
     df = pd.DataFrame(rows).drop_duplicates("symbol")
-    ASSETS.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(ASSETS)
+    if not len(df):                       # an empty answer must never replace the list every job reads
+        raise RuntimeError("the asset list came back empty; assets.parquet left as it was")
+    atomic_replace(ASSETS, df.to_parquet)   # readers (every job) see the old list or the new one, never a torn file
     return df
+
+
+def fund_like(name: object) -> bool:
+    """True if an asset name is a fund, note, warrant, right, unit, preferred or blank-check vehicle (FUND_RX)."""
+    return isinstance(name, str) and bool(FUND_RX.search(name))
+
+
+def stock_universe(assets: pd.DataFrame, active_only: bool = False) -> set[str]:
+    """The listed common stocks every job scans (DEC-0085): not fund-like, no dot or slash, not warrant-like (five or
+    more letters ending in W, R or U) and one to five capital letters. The one definition the daily store, the pool
+    build, the pre-market routine and the nightly update share. `is_fund_like` is recomputed from the name, so an
+    asset list written under the old pattern gives the corrected answer before it is refreshed. `active_only`: the
+    names that still trade (the nightly update and the backfill fetch nothing for delisted ones)."""
+    sym = assets.symbol.astype(str)
+    names = assets["name"] if "name" in assets else pd.Series([None] * len(assets), index=assets.index)
+    fund = names.map(fund_like).astype(bool)
+    dot = sym.str.contains(r"[./]", regex=True)
+    warrant_like = sym.str.len().ge(5) & sym.str[-1].isin(list("WRU"))
+    clean = sym.str.fullmatch(r"[A-Z]{1,5}").fillna(False).astype(bool)
+    keep = clean & ~fund & ~dot & ~warrant_like
+    if active_only and "status" in assets:
+        keep &= assets.status.eq("active")
+    return set(sym[keep])
 
 
 def build_daily(start: str = "2018-06-01", end: str | None = None) -> None:
     a = AlpacaREST()
     assets = build_assets(a)
-    warrant_like = assets.symbol.str.len().ge(5) & assets.symbol.str[-1].isin(list("WRU"))
-    clean = assets.symbol.str.fullmatch(r"[A-Z]{1,5}")
-    syms = assets[clean & ~assets.is_fund_like & ~assets.has_dot & ~warrant_like].symbol.tolist()
+    syms = sorted(stock_universe(assets))
     syms += ["SPY", "QQQ", "SPYM", "QQQM", "IWM"]  # ETF track + regime inputs
     # free plan forbids SIP data from the last 15 min; an end *date* of today counts as recent
     end = end or (pd.Timestamp.now(tz="UTC") - pd.Timedelta(minutes=16)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -225,5 +255,18 @@ def tail_rows_for(day: dt.date, lookback: int, margin: int = TAIL_MARGIN) -> int
     return lookback + sessions_since(day) + margin
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Build the daily store, or (--assets-only) refresh just the asset list.")
+    ap.add_argument("--assets-only", action="store_true",
+                    help="refresh data/daily/assets.parquet only (DEC-0085); no bars are fetched")
+    args = ap.parse_args(argv)
+    if args.assets_only:
+        df = build_assets(AlpacaREST())
+        print(f"assets: {len(df)} listed, {len(stock_universe(df))} in the stock universe "
+              f"({len(stock_universe(df, active_only=True))} active)")
+        return
     build_daily()
+
+
+if __name__ == "__main__":
+    main()

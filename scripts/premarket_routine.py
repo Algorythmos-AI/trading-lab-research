@@ -34,8 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wt.core.clock import ET, et, to_utc_iso  # noqa: E402
 from wt.core.config import DATA_DIR, ROUTINE_DIR  # noqa: E402
 from wt.data.alpaca import AlpacaREST  # noqa: E402
+from wt.data.corpactions import SplitFactors  # noqa: E402
 from wt.data.edgar import SharesOutstanding  # noqa: E402
-from wt.data.universe import ASSETS, load_daily_tail, tail_rows_for  # noqa: E402
+from wt.data.universe import ASSETS, load_daily_tail, stock_universe, tail_rows_for  # noqa: E402
 from wt.risk.virtual_account import VirtualAccount  # noqa: E402
 from wt.scanner.explain import explain, pool_musts  # noqa: E402
 from wt.scanner.features import PMCache  # noqa: E402
@@ -153,22 +154,33 @@ def run(d: dt.date, feed: str, replay: bool) -> Path | None:
         return None
     i = sessions.index(d)
     p, prev_sessions = sessions[i - 1], sessions[max(0, i - 25): i]
-    assets = pd.read_parquet(ASSETS)
-    universe = set(assets[~assets.is_fund_like & ~assets.has_dot].symbol)
+    universe = stock_universe(pd.read_parquet(ASSETS))            # the shared definition (DEC-0085)
     # Only each symbol's last rows: the whole store peaks near 3 GB. The tail grows with the age of a replayed day,
     # and any lookup it could not answer exactly raises TailWindowExceeded instead of using a shortened history.
     raw, tail = load_daily_tail(tail_rows_for(d, PoolConfig.daily_lookback))
     daily = DailyIndex(raw, tail)
     from build_pool import SplitStore
     splits = SplitStore(a, raw, persist=False, tail=tail)         # read shared caches, never write them
-    cache, shares = PMCache(since=prev_sessions[0]), SharesOutstanding()     # the RVOL baselines' sessions only
+    cache = PMCache(since=prev_sessions[0])                       # the RVOL baselines' sessions only
+    shares = SharesOutstanding(split_factors=lambda: splits.sf)   # counts on the session's share basis (DEC-0085)
+    asked: set[str] = set()
+
+    def refresh(syms) -> SplitFactors:
+        """Fetch these names' split factors through d, each at most once a morning (DEC-0085). With the session date
+        a name already in the table is fetched again when its factors may predate a split (build_pool.SplitStore);
+        without it (the old call) only names new to the table were, so a split since their last fetch stayed out of
+        the gap, the RVOL baselines and the share count. persist=False never moves `fetched_through`, so the memo is
+        what keeps the later stages from fetching the same names again."""
+        new = sorted(set(syms) - asked)
+        asked.update(new)
+        return splits.refresh(new, d, split_like=new)
     folder = OUT / str(d)
     pool, pmb, failed = pd.DataFrame(), pd.DataFrame(), {}
     for hhmm, name in STAGES:
         wait_until(d, hhmm, replay)
         cfg = PoolConfig(snapshot=(minus(hhmm, 25), hhmm), feed=feed)
         pool, pmb, stats = build_day(d, p, a, daily, universe, splits.sf, cache, shares, prev_sessions, cfg,
-                                     split_refresh=splits.refresh)
+                                     split_refresh=refresh)
         f = funnel(spec_cands(pool), spec) if len(pool) else {"tier1": [], "tier2": [], "primary": None, "dropped": []}
         counts, reached = funnel_record(pool, spec)
         failed = scan_note(stats)
@@ -198,7 +210,7 @@ def run(d: dt.date, feed: str, replay: bool) -> Path | None:
         wait_until(d, LIVE_POOL_AT, replay)
         if not live_pool(d, lambda: build_day(d, p, a, daily, universe, splits.sf, cache, shares, prev_sessions,
                                               PoolConfig(snapshot=("09:00", LIVE_POOL_AT), feed="sip"),
-                                              split_refresh=splits.refresh)):
+                                              split_refresh=refresh)):
             page("routine:live-pool", "Gap Hunter: no morning pool",
                  f"The {LIVE_POOL_AT} pool could not be built, so Gap Hunter takes no entry today.", 4)
     wait_until(d, "11:31", replay)
