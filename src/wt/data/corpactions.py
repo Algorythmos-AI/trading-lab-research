@@ -81,6 +81,34 @@ class SplitFactors:
     def adjusted_prev_close(self, symbol: str, prev: dt.date, d: dt.date, raw_prev_close: float) -> float:
         return raw_prev_close * self.factor(symbol, d) / self.factor(symbol, prev)
 
+    def shares_asof(self, symbol: str, t: dt.date, d: dt.date, raw_shares: float) -> float:
+        """A share count (or a share volume) as of t, put on day d's share basis: raw * f(t) / f(d) (DEC-0085).
+        After a 1:100 reverse split between t and d, 50M pre-split shares are 0.5M of d's shares."""
+        return raw_shares * self.factor(symbol, t) / self.factor(symbol, d)
+
+
+def split_like_move(adj_hist: pd.DataFrame, min_ratio: float = 1.33, max_dollar_surge: float = 5.0) -> bool:
+    """True if the (split-adjusted, as far as known) history still holds a close-to-close move of at least
+    `min_ratio` either way (1.33: a 4:3 forward split, the pool's -25% check) on a day whose dollar volume is below
+    `max_dollar_surge` x the median of the prior 20 days. A split changes the price but not the dollar volume; a news
+    move brings a surge. Wider than suspect_split (no common-ratio test, so 1:7 or 1:18 reverse splits count too): it
+    only decides which symbols' factors are fetched again (DEC-0085), never what a check says."""
+    h = adj_hist.reset_index(drop=True)
+    if len(h) < 2:
+        return False
+    c = h.c.to_numpy(float)
+    dv = (h.c * h.v).to_numpy(float)
+    for i in range(1, len(h)):
+        if c[i - 1] <= 0 or c[i] <= 0:
+            continue
+        r = c[i] / c[i - 1]
+        if max(r, 1 / r) < min_ratio:
+            continue
+        base = np.median(dv[max(0, i - 20):i])
+        if base <= 0 or dv[i] / base < max_dollar_surge:
+            return True
+    return False
+
 
 def suspect_split(adj_hist: pd.DataFrame, lookback: int = 250, ratio_tol: float = 0.03,
                   min_ratio: float = 1.45, max_dollar_surge: float = 5.0) -> bool:

@@ -29,7 +29,7 @@ import pandas as pd
 
 from wt.core.clock import et, to_utc_iso
 from wt.core.config import DATA_DIR
-from wt.data.corpactions import SplitFactors, suspect_split
+from wt.data.corpactions import SplitFactors, split_like_move, suspect_split
 from wt.data.universe import TailMeta, TailWindowExceeded
 from wt.ops.safeio import atomic_replace
 from wt.scanner.catalyst import best_catalyst, best_catalyst_spec
@@ -155,14 +155,22 @@ def build_day(d: dt.date, p: dt.date, client, daily: "DailyIndex", universe: set
     st.slice_kept = sum(1 for s in keep if SLICE_BAND[0] <= float(px[s]) <= SLICE_BAND[1])
     if not keep:
         return pd.DataFrame(), pd.DataFrame(), st
+    # ---- split factors for the kept names (DEC-0085) --------------------------------------------------------
+    # A kept name whose history, as far as its factors are known, still holds a split-like move (a jump without a
+    # dollar-volume surge) has its factors fetched again, so the RVOL baselines and the share count below are on d's
+    # share basis: before this, a 1:100 reverse split inside the 20 sessions left the baseline in pre-split shares.
+    if split_refresh is not None:
+        jumped = [s for s in keep if split_like_move(splits.adjust_asof(daily.before(s, d, cfg.daily_lookback), d))]
+        if jumped:
+            splits = split_refresh(jumped)
     # ---- pre-market bars (full window) and RVOL baselines --------------------------------------------------
     cut = cfg.snapshot[1]
     pmb = client.bars(keep, "1Min", to_utc_iso(et(d, "04:00")), to_utc_iso(et(d, cut)), feed=cfg.feed)
     pmb = pmb[pmb.t < pd.Timestamp(et(d, cut))] if len(pmb) else pmb
     base_days = prev_sessions[-cfg.rvol_lookback:]
-    from wt.scanner.features import fetch_pm
+    from wt.scanner.features import adjust_pm_volume, fetch_pm
     fetch_pm(client, pm_cache, keep, base_days)
-    base = pm_cache.get(keep, base_days)
+    base = adjust_pm_volume(pm_cache.get(keep, base_days), splits, d)      # the cache stays raw; read on d's basis
     # ---- news ----------------------------------------------------------------------------------------------
     news = client.news(keep, to_utc_iso(et(p, "16:00")), to_utc_iso(et(d, cut)))
     heads: dict[str, list[tuple]] = {s: [] for s in keep}
@@ -196,7 +204,7 @@ def build_day(d: dt.date, p: dt.date, client, daily: "DailyIndex", universe: set
         st_s, cat_s, sc_s, ev_s = best_catalyst_spec(hl)
         runner_v1 = bool(len(hadj) > 1 and (hadj.c.pct_change().tail(90) >= 0.5).any())
         cat_v1, sc_v1, _ = best_catalyst(hl, runner_v1)
-        fl = shares.asof(s, d)
+        fl = shares.asof(s, d)           # edgar.SharesOutstanding: split-scaled when the caller gave it the factors
         if fl is None:
             st.float_unknown += 1
         first_cat = min((t for t, h in heads[s] if best_catalyst_spec([h])[0] == "qualifying" and t), default=None)
