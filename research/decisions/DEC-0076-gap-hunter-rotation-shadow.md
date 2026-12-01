@@ -129,3 +129,9 @@ the first possible session is 27 Nov (a half day; the entry windows end at 11:00
 **Risk taken, stated plainly:** lower-ranked names may carry a weaker edge than the primary, and resting whichever
 name has a valid order first can lean toward the fastest, noisiest names. The book's 1% risk, the day stop and the
 -6.0R stop rule are the limits on that; HYP-0072 is judged on its own trades from here.
+
+## Dated note, 2026-12-02: HYP-0072 closes (DEC-0086)
+
+DEC-0086 proposes to replace Gap Hunter's rule with a pre-market momentum rule (HYP-0076). When DEC-0086 is
+accepted, HYP-0072 closes at the number of sessions it has run by then. It made no closed trade in that time, so it
+reaches no verdict. Its journal rows stay as they are. HYP-0072 is not run on DEC-0085's corrected universe.
