@@ -171,3 +171,299 @@ class Universe:
                 self.joined[sym] = now
                 new.append(sym)
         return new
+
+
+# ---- Gap Hunter v2 (DEC-0086 "The scan", HYP-0076): the whole market each minute, before the open ---------------------
+# The reversal universe above is untouched. This reader serves `wt.scanner.momentum`, which holds the rules.
+#
+# Each minute from 07:00 the snapshot of every name in the DEC-0085 stock universe is read in batches, SIP named on
+# every request. The snapshot is a coarse prefilter only: before a name's first print of the day its daily bar can
+# still be the previous session's, so it says nothing exact about today's volume. A name passes it when it has traded
+# today, its last trade is between $2 and $20, and it is up at least +30% on the previous session's raw close. Every
+# rule is then read on the name's own data:
+#
+#   the prior close  the previous session's daily bar, split-adjusted to now (the session's share basis)
+#   bars             its SIP one-minute bars from 04:00, extended hours included (closed bars only): today's volume
+#                    so far, dollar volume, the session VWAP on each bar's typical price, the day's high and its minute
+#   relative volume  the prior 20 sessions' raw minute bars, each summed from 04:00 up to this minute of the day, put
+#                    on the session's basis with the split factors (`features.adjust_pm_volume`, DEC-0085)
+#   split factors    f(t) = raw close / split-adjusted close over about 400 days of daily bars, with today's f = 1
+#                    (corpactions.factor_series; the same factors put the share count on the session's basis)
+#   float            data/edgar shares tables (edgar.SharesOutstanding with those factors), read once
+#   spread           the snapshot's latest quote
+#   buyout           the forward news source (DEC-0081): any headline since 16:00 of the previous session that the
+#                    registered catalyst reading calls a buyout offer. Read every minute for the names left; only a
+#                    yes or no is kept, never a headline or a category
+#   offering         the name's SEC filings (by its CIK): a 424B1, 424B4 or 424B5 accepted in the last 30 sessions.
+#                    Read once a session per name; unreadable is unknown
+# The day context of a name (prior close, factors, baseline bars, float, offering) is read once a session.
+MOM_PRICE_PREFILTER = (2.0, 20.0)
+MOM_CHANGE_PREFILTER = 0.30
+MOM_DAILY_DAYS = 400
+MOM_PM_FROM = "04:00"
+SEC_SUBMISSIONS = "https://data.sec.gov/submissions/"
+SEC_UA = {"User-Agent": "wt-research personal-trading-research-bot"}
+
+
+@dataclass(frozen=True)
+class MomSnap:
+    last: float
+    prev_close_raw: float
+    bid: float | None
+    ask: float | None
+
+
+def parse_mom_snapshot(snap: Any, day: dt.date, prev: dt.date) -> MomSnap | None:
+    """The last trade (today's only), the previous session's raw close and the latest quote from one snapshot."""
+    if not isinstance(snap, Mapping):
+        return None
+    trade, bar, pbar = snap.get("latestTrade"), snap.get("dailyBar"), snap.get("prevDailyBar")
+    if not isinstance(trade, Mapping):
+        return None
+    try:
+        if pd.Timestamp(trade["t"]).tz_convert(ET).date() != day:
+            return None
+        last = float(trade["p"])
+        prev_close = None
+        for b in (bar, pbar):                       # the previous session's bar: dailyBar before today's first bar
+            if isinstance(b, Mapping) and pd.Timestamp(b["t"]).tz_convert(ET).date() == prev:
+                prev_close = float(b["c"])
+        q = snap.get("latestQuote")
+        bid = float(q["bp"]) if isinstance(q, Mapping) and q.get("bp") else None
+        ask = float(q["ap"]) if isinstance(q, Mapping) and q.get("ap") else None
+    except (KeyError, TypeError, ValueError):
+        return None
+    if prev_close is None or not (np.isfinite(last) and last > 0 and np.isfinite(prev_close) and prev_close > 0):
+        return None
+    return MomSnap(last, prev_close, bid, ask)
+
+
+def mom_prefilter(snaps: Mapping[str, Any], day: dt.date, prev: dt.date) -> dict[str, MomSnap]:
+    out = {}
+    for sym in sorted(snaps):
+        s = parse_mom_snapshot(snaps[sym], day, prev)
+        if s is not None and MOM_PRICE_PREFILTER[0] <= s.last <= MOM_PRICE_PREFILTER[1] \
+                and s.last / s.prev_close_raw - 1 >= MOM_CHANGE_PREFILTER - 1e-9:
+            out[sym] = s
+    return out
+
+
+def minute_of_day(t: Any) -> int:
+    x = pd.Timestamp(t).tz_convert(ET)
+    return int(x.hour * 60 + x.minute)
+
+
+def window_volumes(bars: pd.DataFrame, sessions: list[dt.date], upto_min: int) -> list[tuple[dt.date, float]]:
+    """Each session's volume from 04:00 up to (not including) minute `upto_min` of its New York day. A session with
+    no bar in the window counts as zero shares (it did not trade then)."""
+    if not len(bars):
+        return [(d, 0.0) for d in sessions]
+    t = pd.to_datetime(bars.t, utc=True).dt.tz_convert(ET)
+    m = (t.dt.hour * 60 + t.dt.minute).to_numpy()
+    days = t.dt.date.to_numpy()
+    v = bars.v.to_numpy(float)
+    start = 4 * 60
+    out = []
+    for d in sessions:
+        sel = (days == d) & (m >= start) & (m < upto_min)
+        out.append((d, float(v[sel].sum())))
+    return out
+
+
+def bar_facts(bars: pd.DataFrame) -> tuple[float, float, float | None, float, int]:
+    """(volume, dollar volume, VWAP on the typical price, the day's high, its minute) of today's closed bars."""
+    if not len(bars):
+        return 0.0, 0.0, None, 0.0, 0
+    v = bars.v.to_numpy(float)
+    tp = (bars.h.to_numpy(float) + bars.l.to_numpy(float) + bars.c.to_numpy(float)) / 3
+    vw = float((tp * v).sum() / v.sum()) if v.sum() > 0 else None
+    i = int(np.argmax(bars.h.to_numpy(float)))                    # the first bar to reach the day's high
+    return float(v.sum()), float((tp * v).sum()), vw, float(bars.h.iloc[i]), minute_of_day(bars.t.iloc[i])
+
+
+def split_table(raw: pd.DataFrame, adj: pd.DataFrame, day: dt.date) -> Any:
+    """SplitFactors from raw and split-adjusted daily bars (columns symbol, t, c), with f = 1 on `day` itself: the
+    adjusted series is on today's basis, and today's bars are too (DEC-0085)."""
+    from wt.data.corpactions import SplitFactors, factor_series
+
+    def dated(b: pd.DataFrame) -> pd.DataFrame:
+        if not len(b):
+            return pd.DataFrame(columns=["symbol", "date", "c"])
+        return b.assign(date=pd.to_datetime(b.t, utc=True).dt.tz_convert(ET).dt.date)[["symbol", "date", "c"]]
+    f = factor_series(dated(raw), dated(adj))
+    syms = sorted(set(f.symbol)) if len(f) else []
+    today = pd.DataFrame({"symbol": syms, "date": [day] * len(syms), "f": [1.0] * len(syms)})
+    return SplitFactors(pd.concat([f, today], ignore_index=True) if len(f) else today)
+
+
+def offering_recent(filings: Any, since: pd.Timestamp, until: pd.Timestamp) -> bool | None:
+    """Was a 424B1, 424B4 or 424B5 accepted in [since, until)? From an SEC submissions JSON's recent block."""
+    from wt.scanner.edgar_catalyst import OFFERING
+    try:
+        recent = filings["filings"]["recent"]
+        forms, times = list(recent["form"]), list(recent["acceptanceDateTime"])
+    except (KeyError, TypeError):
+        return None
+    for f, a in zip(forms, times, strict=False):
+        if f in OFFERING:
+            try:
+                t = pd.Timestamp(a)
+                t = t.tz_localize("UTC") if t.tzinfo is None else t
+            except (TypeError, ValueError):
+                continue
+            if since <= t < until:
+                return True
+    return False
+
+
+def sec_get(cik: int) -> Any:
+    """The SEC submissions JSON of one CIK, or None. One try, short timeouts: a live scan never waits on backoff."""
+    import requests
+    try:
+        r = requests.get(f"{SEC_SUBMISSIONS}CIK{int(cik):010d}.json", headers=SEC_UA, timeout=(3.05, 8.0))
+    except requests.RequestException:
+        return None
+    return r.json() if r.status_code == 200 else None
+
+
+@dataclass
+class MomName:
+    """A name's day context, read once a session."""
+    prev_close: float | None
+    base: pd.DataFrame                   # raw minute bars of the prior sessions, 04:00-09:30
+    splits: Any                          # corpactions.SplitFactors
+    float_shares: float | None
+    offering: bool | None
+
+
+@dataclass
+class MomScanner:
+    """Gap Hunter v2's minute scan. `rest`: the market-data client (AlpacaREST, or the replay's). `universe`: the
+    DEC-0085 stock universe. `sessions`: the market calendar's sessions before today, oldest first. `shares`: an
+    edgar.SharesOutstanding built with `split_factors` reading this scanner's per-name factors, or None. `cik_of`
+    and `sec`: the CIK map and the SEC reader (injected by the tests)."""
+    rest: Any
+    day: dt.date
+    sessions: list[dt.date]
+    universe: list[str]
+    clock: Any
+    shares_asof: Any = None              # (symbol, date, SplitFactors) -> float | None
+    cik_of: Any = None                   # symbol -> int | None
+    sec: Any = sec_get
+    names: dict[str, MomName] = field(default_factory=dict)
+    bars: dict[str, pd.DataFrame] = field(default_factory=dict)
+    scans: int = 0
+
+    @property
+    def prev(self) -> dt.date:
+        return self.sessions[-1]
+
+    def snapshots(self) -> dict[str, MomSnap]:
+        return mom_prefilter(fetch_snapshots(self.rest, self.universe), self.day, self.prev)
+
+    def _context(self, syms: list[str]) -> None:
+        """Read the day context of names new to the scan, once each."""
+        from wt.core.clock import et, to_utc_iso
+        new = [s for s in syms if s not in self.names]
+        if not new:
+            return
+        start = to_utc_iso(et(self.day - dt.timedelta(days=MOM_DAILY_DAYS), "00:00"))
+        end = to_utc_iso(et(self.day, "00:00"))
+        raw = self.rest.bars(new, "1Day", start, end, feed="sip", adjustment="raw")
+        adj = self.rest.bars(new, "1Day", start, end, feed="sip", adjustment="split")
+        raw, adj = (b.assign(symbol=new[0]) if len(b) and "symbol" not in b else b for b in (raw, adj))
+        sf = split_table(raw, adj, self.day)
+        base_days = self.sessions[-20:]
+        pm = self.rest.bars(new, "1Min", to_utc_iso(et(base_days[0], MOM_PM_FROM)), to_utc_iso(et(self.prev, "09:30")),
+                            feed="sip", adjustment="raw")
+        if len(pm) and "symbol" not in pm:
+            pm = pm.assign(symbol=new[0])
+        since = pd.Timestamp(et(self.sessions[-30] if len(self.sessions) >= 30 else self.sessions[0], "00:00"))
+        for s in new:
+            a = adj[adj.symbol == s] if len(adj) else adj
+            pa = a[pd.to_datetime(a.t, utc=True).dt.tz_convert(ET).dt.date == self.prev] if len(a) else a
+            prev_close = float(pa.c.iloc[-1]) if len(pa) else None
+            fl = None
+            if self.shares_asof is not None:
+                try:
+                    fl = self.shares_asof(s, self.day, sf)
+                except Exception:  # noqa: BLE001 — an unreadable count is an unknown one
+                    fl = None
+            off: bool | None = None
+            cik = self.cik_of(s) if self.cik_of is not None else None
+            if cik is not None:
+                got = self.sec(cik)
+                off = offering_recent(got, since, pd.Timestamp(self.clock())) if got is not None else None
+            base = pm[pm.symbol == s].reset_index(drop=True) if len(pm) else pd.DataFrame(columns=["t", "v"])
+            self.names[s] = MomName(prev_close, base, sf, fl, off)
+
+    def _bars(self, syms: list[str], now: dt.datetime) -> None:
+        """Today's closed one-minute bars from 04:00 for these names: new names whole, the rest from their last bar."""
+        from wt.core.clock import et, to_utc_iso
+        cut = pd.Timestamp(now).floor("min")
+        groups: dict[str, list[str]] = {}
+        for s in syms:
+            have = self.bars.get(s)
+            start = to_utc_iso(et(self.day, MOM_PM_FROM)) if have is None or not len(have) \
+                else to_utc_iso(pd.Timestamp(have.t.iloc[-1]).to_pydatetime())
+            groups.setdefault(start, []).append(s)
+        for start, group in groups.items():
+            got = self.rest.bars(group, "1Min", start, to_utc_iso(now), feed="sip", adjustment="raw")
+            if len(got) and "symbol" not in got:
+                got = got.assign(symbol=group[0])
+            for s in group:
+                g = got[got.symbol == s][["t", "o", "h", "l", "c", "v"]] if len(got) else got
+                old = self.bars.get(s)
+                df = pd.concat([old, g], ignore_index=True) if old is not None and len(old) else g
+                if len(df):
+                    df = df.assign(t=pd.to_datetime(df.t, utc=True)).drop_duplicates("t", keep="last") \
+                        .sort_values("t")
+                    df = df[df.t + pd.Timedelta(minutes=1) <= cut].reset_index(drop=True)
+                self.bars[s] = df
+
+    def _buyouts(self, syms: list[str], now: dt.datetime) -> dict[str, bool | None]:
+        from wt.core.clock import et, to_utc_iso
+        from wt.scanner.catalyst import best_catalyst_spec
+        try:
+            news = self.rest.news(syms, to_utc_iso(et(self.prev, "16:00")), to_utc_iso(now))
+        except Exception:  # noqa: BLE001 — unread news is unknown
+            return {s: None for s in syms}
+        heads: dict[str, list[str]] = {s: [] for s in syms}
+        for n in news:
+            for s in n.get("symbols", []) or []:
+                if s in heads and n.get("headline"):
+                    heads[s].append(str(n["headline"]))
+        return {s: best_catalyst_spec(heads[s])[1] == "buyout_offer" for s in syms}
+
+    def minute(self, now: dt.datetime) -> tuple[Any, dict[str, MomSnap]]:
+        """One scan at `now`: (momentum.Scan, the prefilter's snapshots). Raises when a read fails: the caller
+        journals it and scans again next minute."""
+        from wt.scanner import features
+        from wt.scanner import momentum as mom
+        snaps = self.snapshots()
+        syms = sorted(snaps)
+        self.scans += 1
+        if not syms:
+            return mom.scan([]), snaps
+        self._context(syms)
+        self._bars(syms, now)
+        buy = self._buyouts(syms, now)
+        now_min = minute_of_day(now)
+        readings = []
+        for s in syms:
+            ctx, b, sn = self.names[s], self.bars.get(s), snaps[s]
+            if ctx.prev_close is None or b is None or not len(b):
+                continue
+            vol, dvol, vw, hod, hod_min = bar_facts(b)
+            win = window_volumes(ctx.base, self.sessions[-mom.RVOL_SESSIONS:], now_min)
+            base = pd.DataFrame({"symbol": [s] * len(win), "date": [d for d, _ in win],
+                                 "pm_volume": [v for _, v in win]})
+            base = features.adjust_pm_volume(base, ctx.splits, self.day)
+            rvol = mom.rvol_tod(vol, [float(x) for x in base.pm_volume]) if len(base) and len(ctx.base) else None
+            last = max(sn.last, 0.0)
+            readings.append(mom.Reading(symbol=s, last=last, prev_close=ctx.prev_close, volume=vol,
+                                        dollar_volume=dvol, rvol=rvol, float_shares=ctx.float_shares, bid=sn.bid,
+                                        ask=sn.ask, buyout=buy.get(s), offering_recent=ctx.offering,
+                                        hod=max(hod, last), hod_min=hod_min if hod >= last else now_min,
+                                        vwap=vw if vw is not None else float("inf")))
+        return mom.scan(readings), snaps
