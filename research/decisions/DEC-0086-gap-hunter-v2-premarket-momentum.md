@@ -52,11 +52,14 @@ Each minute from 07:00 to 09:30, the whole-market snapshot is read, over the DEC
 **qualifies** at that minute when all of these hold:
 1. **Price.** The last price is between $2.00 and $20.00.
 2. **Change.** It is up at least +30% on the prior regular-session close.
-3. **Relative volume.** Today's volume so far is at least 5× its 50-session average daily volume, both on the
-   session's split basis (DEC-0085).
+3. **Relative volume, by time of day.**
+   - Today's volume from 04:00 to this minute is at least 5× the average volume over the same window in the prior
+     20 sessions, on the session's split basis (DEC-0085).
+   - A whole-day average would read low before the open, so it is not used. The method's own scanner reads
+     relative volume as a rate.
 4. **Volume.** Today's volume so far is at least 1,000,000 shares.
 5. **Float.** Shares outstanding, on the split basis, are at most 10M.
-   - A name with an unknown count may qualify only at rank 1, with relative volume of at least 50×, and it trades at
+   - A name with an unknown count may be a candidate only at rank 1, with relative volume of at least 50×, and it trades at
      half size.
 6. **Spread.** The quoted spread is at most 1.5% of the price, and at most $0.10 when the price is under $10.
 7. **Not a buyout** (DEC-0081's buyout reading).
@@ -66,10 +69,12 @@ Each minute from 07:00 to 09:30, the whole-market snapshot is read, over the DEC
    is more than 25% below it.
 10. **Price is at or above VWAP.**
 
-The qualifying names are ranked by % change, with dollar volume as the tie-break. **Only rank 1 may take an entry.**
-When no name qualifies at a minute, nothing is entered that minute.
+The qualifying names are ranked by % change, with dollar volume as the tie-break. The **top 3** are candidates.
 
-### The entries (on the rank-1 name; one-minute bars)
+At each minute, the highest-ranked candidate with a live trigger and no day-limit lockout takes the entry. One
+position is held at a time. When no name qualifies at a minute, nothing is entered that minute.
+
+### The entries (on a candidate; one-minute bars)
 
 - **m1, first pullback.**
   - A leg of at least 3 bars making higher highs, or at least +10% off its swing low.
@@ -118,13 +123,13 @@ When no name qualifies at a minute, nothing is entered that minute.
 - **First trade:** at half size.
 - **After any losing trade:** the next one is at half size.
 - **Give-back:** once the day's realised P&L has reached +1R, no new entry after it falls to half its peak.
-- **After 09:30:** entries only while the day's realised P&L is above zero, and only on names with fresh news (a news
-  item between 04:00 and the signal).
+- **After 09:30:** entries only while the day's realised P&L is above zero.
 - **Last entry:** 09:30, or 10:00 under the previous rule.
 
 ### Size
 
-- **Risk budget:** 1.5% of book equity per trade (the halvings above apply).
+- **Risk budget:** 1.0% of book equity per trade, the book's own limit (EXP-0051 `risk_pct_per_trade`). The halvings
+  above apply.
 - **Shares:** risk budget ÷ (stop distance + $0.02), capped by settled cash ÷ the limit price. Same-day sale proceeds
   are unsettled (T+1), so later entries size from what is left.
 - **Zero shares** means no entry, journaled.
@@ -133,17 +138,43 @@ When no name qualifies at a minute, nothing is entered that minute.
 
 Every minute:
 - the number of qualifying names;
-- the rank-1 name's rule state for m1 and m2, as reason codes like DEC-0068's.
+- each candidate's rule state for m1 and m2, with its rank, as reason codes like DEC-0068's.
 
 For every order and exit, as DEC-0068 journals them. Pages stay symbol-free.
 
-## Owner readings (each is his to change before acceptance)
+## Owner readings: checked against the evidence (2026-12-02)
 
-1. The +30% change gate (the method states +10% as a floor; +30% matches 93% of its traded names).
-2. The 10M float cap (the method states 20M; 92% of its traded names were under 10M).
-3. Entries until 09:30, with the 09:30–10:00 extension only with a cushion and fresh news.
-4. The 1.5% risk budget on the US$600 book.
-5. Unknown-float names allowed at rank 1 with 50× relative volume, at half size, rather than excluded.
+The owner asked for each reading to be challenged, not taken as written. Each one was checked against the method's
+2026 traded names (counts from the private notes), the data the robot will actually have, and the book's own limits.
+No result of this rule was used.
+
+1. **The +30% change gate: kept.**
+   - Below +30%, the method won 4 of 10 trades with a known change.
+   - At +30% or more it won 116 of 145.
+   - Its median entry came 5 minutes after the first alert, so the gate costs little time.
+2. **The 10M float cap: kept.**
+   - Under 5M: 151 of 204 won. From 5M to 10M: 13 of 17. From 10M to 20M: 8 of 13.
+   - The stated 20M cap admits the weakest band.
+3. **The 09:30–10:00 extension: changed.** The fresh-news condition is dropped; the green-day condition stays.
+   - After 09:30, trades with fresh news won 7 of 13 and those without won 8 of 14, so news made no difference.
+   - The cushion is the method's own stated rule.
+4. **Risk per trade: changed from 1.5% to 1.0%.** The book (EXP-0051) caps every trade at 1.0%, and this record
+   does not loosen the book.
+5. **Unknown float: kept** (rank 1, 50× relative volume, half size).
+   - Of the method's 261 distinct traded symbols, 214 have a share count in the EDGAR tables, and 65 of its 81
+     foreign names do.
+   - About 1 name in 5 would read as unknown. Excluding them would drop a real part of the method; admitting them
+     freely would trade names with no supply check.
+
+Two further changes came out of the same check:
+
+6. **Relative volume is read by time of day,** not against the whole-day average (scan rule 3).
+   - The whole-day ratio is small before the open: 1M shares by 07:30 on a name averaging 0.5M a day reads 2×.
+   - That would hold back early entries, and the method made 50 of its timed entries before 07:30.
+7. **Top 3 candidates, not rank 1 only.**
+   - The method traded two or more names on 111 of its 202 recap days.
+   - Its later names of the day won 40 of 58, against 104 of 135 for the first.
+   - Rank 1 alone would also flip between names from minute to minute.
 
 ## The risk it takes
 
