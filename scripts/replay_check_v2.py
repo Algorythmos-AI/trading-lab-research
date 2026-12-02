@@ -600,7 +600,9 @@ def main(argv: list[str] | None = None) -> int:
     from wt.core.config import DATA_DIR
     from wt.data.alpaca import AlpacaREST
     data_dir = args.data_dir or DATA_DIR
-    real = Counted(AlpacaREST(per_minute=args.per_minute))
+    shards = int(args.shard.split("/")[1]) if args.shard else 1
+    # the 1,000-a-minute cap is the run's, not each process's: n shards side by side share it
+    real = Counted(AlpacaREST(per_minute=max(1, args.per_minute // shards)))
     tally: Counter[str] = Counter()
     sec = memo_sec(tally)
     shares_asof, cik_of, has_float = float_readers(data_dir)
@@ -625,11 +627,13 @@ def main(argv: list[str] | None = None) -> int:
     sessions = {x.date: (str(x.open)[:5], str(x.close)[:5]) for x in cal.itertuples()}
     not_session = [d for d in todo if d not in sessions]
     excluded["not_a_session"] += sum(1 for d in not_session for x in by_day.get(d, []) if window(x) in ("in", "late"))
-    todo = [d for d in todo if d in sessions and not (out / "days" / f"{d}.json").exists()]
+    todo = [d for d in todo if d in sessions]
     if args.shard:
+        # sliced before the cache is consulted, so a shard keeps its own days on a resume
         k, n = (int(v) for v in args.shard.split("/"))
         size = -(-len(todo) // n)
         todo = todo[k * size:(k + 1) * size]                      # contiguous: each shard reads only its own range
+    todo = [d for d in todo if not (out / "days" / f"{d}.json").exists()]
     if args.days is not None:
         todo = todo[:args.days]
     (out / "excluded.json").write_text(json.dumps(dict(excluded), sort_keys=True))

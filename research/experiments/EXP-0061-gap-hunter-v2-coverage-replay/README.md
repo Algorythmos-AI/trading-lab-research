@@ -64,6 +64,9 @@ of the trader's result fields (AGENTS.md, "Data classes").
   script. #793 changes no qualification, ranking or trigger function, so the result stands for the release.
 - **Run:** 6 shards side by side on the Mac, about 55 minutes, 24,844 market-data requests and 671 SEC
   requests (SIP, the lab's data key). The scratch cache was deleted by `summary`.
+- **Deviation from config.yaml:** each of the 6 shards ran with its own 900-a-minute limiter, so the run as a whole
+  could exceed the registered 1,000-a-minute cap at a peak (its average was about 450 a minute; the data plan allows
+  10,000). The flag now divides the cap across the shards. Nothing in the counts depends on the request rate.
 - **Days:** 157 sessions. One session (2026-06-18) failed its data read twice (HTTP error) and is not in
   the counts.
 - **His in-window names:** 222. Under the rule as amended by DEC-0088:
