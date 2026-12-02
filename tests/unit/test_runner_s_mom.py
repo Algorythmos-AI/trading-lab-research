@@ -213,3 +213,21 @@ def test_a_restart_in_a_trade_resumes_its_watched_exit(v2):
     assert len(events(rows, "entry_placed")) == 1 and len(events(rows, "partial_filled")) == 1
     assert one(rows, "trade_closed")["reason"] == "under_prior_low"
     flat_and_watched(broker, rows)
+
+
+def test_a_position_it_did_not_open_keeps_a_resting_stop_on_a_v2_day(v2):
+    from wt.core.types import Position
+    tape = tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])})
+    old = minute_bars([(9.0, 9.02, 8.98, 9.0, 5_000)] * 390, start_et="04:00", day=str(DAY))
+    tape.bars["OLD"] = old
+    tape.quotes["OLD"] = pd.DataFrame({"t": old.t, "bp": 8.99, "ap": 9.01})
+    clock = ReplayClock(at(6, 55))
+    broker = BarFillBroker(clock, tape, SESS)
+    broker.pos["OLD"] = Position("OLD", 10, 9.0)                              # found at arming: not this desk's plan
+    runner_s.run(DAY, poll_s=10.0, broker=broker, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                 sleep_fn=clock.sleep, environ=KEYS)
+    rows = journal(v2)                                                        # no `unprotected`, no execution stop
+    assert one(rows, "adopted_orphan")["symbol"] == "OLD"
+    old_orders = [o for o in broker.orders.values() if o.symbol == "OLD"]
+    assert any(o.type == "stop" and o.tif == "gtc" for o in old_orders)       # MultiOMS's stop, not a watched one
+    assert not [p for p in broker.positions() if p.qty]

@@ -186,7 +186,7 @@ class Universe:
 #   the prior close  the previous session's daily bar, split-adjusted to now (the session's share basis)
 #   bars             its SIP one-minute bars from 04:00, extended hours included (closed bars only): today's volume
 #                    so far, dollar volume, the session VWAP on each bar's typical price, the day's high and its minute
-#   relative volume  the prior 20 sessions' raw minute bars, each summed from 04:00 up to this minute of the day, put
+#   relative volume  the prior 20 sessions' raw minute bars (04:00-10:00), each summed from 04:00 up to this minute of the day, put
 #                    on the session's basis with the split factors (`features.adjust_pm_volume`, DEC-0085)
 #   split factors    f(t) = raw close / split-adjusted close over about 400 days of daily bars, with today's f = 1
 #                    (corpactions.factor_series; the same factors put the share count on the session's basis)
@@ -195,7 +195,8 @@ class Universe:
 #   buyout           the forward news source (DEC-0081): any headline since 16:00 of the previous session that the
 #                    registered catalyst reading calls a buyout offer. Read every minute for the names left; only a
 #                    yes or no is kept, never a headline or a category
-#   offering         the name's SEC filings (by its CIK): a 424B1, 424B4 or 424B5 accepted in the last 30 sessions.
+#   offering         the name's SEC filings (by its CIK): a 424B1, 424B4 or 424B5 accepted in the last 30 sessions
+#                    (today and the 29 before it).
 #                    Read once a session per name; unreadable is unknown
 # The day context of a name (prior close, factors, baseline bars, float, offering) is read once a session, and only
 # for the names today's own bars have not already failed (volume, VWAP, the back side): a name those fail is
@@ -204,7 +205,8 @@ MOM_PRICE_PREFILTER = (2.0, 20.0)
 MOM_CHANGE_PREFILTER = 0.30
 MOM_DAILY_DAYS = 400
 MOM_CONTEXT_GROUP = 20               # names whose day context is read (and stored) together
-MOM_OFFERING_SESSIONS = 30
+MOM_OFFERING_SESSIONS = 30           # today and the 29 sessions before it
+MOM_SCAN_END = "10:00"               # the scan's last minute: the baselines' windows reach as far (DEC-0086 rule 3)
 MOM_PM_FROM = "04:00"
 SEC_SUBMISSIONS = "https://data.sec.gov/submissions/"
 SEC_UA = {"User-Agent": "wt-research personal-trading-research-bot"}
@@ -386,12 +388,12 @@ class MomScanner:
         sf = split_table(raw, adj, self.day)
         parts = []                                    # each prior session's 04:00-09:30 only, raw shares
         for d in self.sessions[-20:]:
-            pm = self.rest.bars(new, "1Min", to_utc_iso(et(d, MOM_PM_FROM)), to_utc_iso(et(d, "09:30")),
+            pm = self.rest.bars(new, "1Min", to_utc_iso(et(d, MOM_PM_FROM)), to_utc_iso(et(d, MOM_SCAN_END)),
                                 feed="sip", adjustment="raw")
             if len(pm):
                 parts.append(tagged(pm))
         pm = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["symbol", "t", "v"])
-        first = self.sessions[-MOM_OFFERING_SESSIONS] if len(self.sessions) >= MOM_OFFERING_SESSIONS \
+        first = self.sessions[-(MOM_OFFERING_SESSIONS - 1)] if len(self.sessions) >= MOM_OFFERING_SESSIONS - 1 \
             else self.sessions[0]
         since = pd.Timestamp(et(first, "00:00"))
         for s in new:

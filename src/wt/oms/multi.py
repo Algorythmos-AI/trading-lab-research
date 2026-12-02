@@ -225,7 +225,7 @@ class MultiOMS(OMS):
         p.partial_ids.append(cid)
         self._persist(p)
         try:
-            self._submit(self._sell_order(cid, p.symbol, qty, limit_price, False), protective=True)
+            self._submit(self._sell_order(p, cid, qty, limit_price, False), protective=True)
         except (SubmitFailed, BrokerRejected, GuardRejected) as e:
             self._note(p, "partial_failed", reason, str(e))
             self.ensure_stop(p)                              # back to a stop for the whole position

@@ -75,3 +75,41 @@ def test_offering_recent():
     sub["filings"]["recent"]["form"][1] = "S-1"
     assert ss.offering_recent(sub, since, until) is False
     assert ss.offering_recent({"nope": 1}, since, until) is None
+
+
+class FakeRest:
+    """Records every bars request; serves one prior session's bars from 04:00 to 10:00 and flat daily bars."""
+    def __init__(self, sessions):
+        self.sessions, self.calls = sessions, []
+
+    def bars(self, symbols, tf, start, end, feed=None, adjustment="raw"):
+        self.calls.append((tf, start, end))
+        if tf == "1Day":
+            return pd.DataFrame({"symbol": "A", "t": [pd.Timestamp(ts(d, "00:00")) for d in self.sessions], "c": 4.0})
+        d = pd.Timestamp(start).tz_convert("America/New_York").date()
+        t = pd.date_range(pd.Timestamp(ts(d, "04:00")), pd.Timestamp(ts(d, "09:59")), freq="1min")
+        t = t[(t >= pd.Timestamp(start)) & (t < pd.Timestamp(end))]
+        return pd.DataFrame({"symbol": "A", "t": t, "v": 100.0})
+
+
+def test_the_baseline_reaches_ten_and_the_offering_window_is_thirty_sessions_with_today():
+    sessions = list(pd.bdate_range("2024-01-15", periods=35).date)
+    day = sessions.pop()
+    rest = FakeRest(sessions)
+    seen = {}
+
+    def sec(cik):
+        return {"filings": {"recent": {"form": ["424B5"], "acceptanceDateTime": [seen["at"]]}}}
+    sc = ss.MomScanner(rest, day, sessions, ["A"], lambda: pd.Timestamp(ts(day, "08:00")).to_pydatetime(),
+                       cik_of=lambda s: 1, sec=sec)
+    seen["at"] = ts(sessions[-30], "12:00")                                  # the 31st session counting today
+    sc._context(["A"])
+    assert sc.names["A"].offering is False
+    assert all(pd.Timestamp(e).tz_convert("America/New_York").strftime("%H:%M") == "10:00"
+               for tf, _, e in rest.calls if tf == "1Min")
+    win = dict(ss.window_volumes(sc.names["A"].base, sessions[-20:], 9 * 60 + 45))
+    assert win[sessions[-1]] == 100.0 * (5 * 60 + 45)                        # 04:00 to 09:45, past the open
+    sc.names.clear()
+    seen["at"] = ts(sessions[-29], "12:00")                                  # the 30th
+    sc._context(["A"])
+    assert sc.names["A"].offering is True

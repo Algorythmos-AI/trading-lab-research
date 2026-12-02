@@ -968,7 +968,8 @@ def mom_exit_step(s: MomExit, now: pd.Timestamp, now_min: int, bid: float | None
                   bars: pd.DataFrame) -> tuple[str, str] | None:
     """The first exit that applies now, as ("all" | "half", reason), or None. Advances `s` (peak, new high, the
     newest bar applied). `bars`: the closed one-minute bars; `last`: the last trade; `bid`: the current bid."""
-    after = bars[pd.to_datetime(bars.t, utc=True) >= pd.Timestamp(s.fill_at).floor("min")] if len(bars) else bars
+    # only bars that start after the fill's minute: the fill minute's own high may be a trade before the fill
+    after = bars[pd.to_datetime(bars.t, utc=True) > pd.Timestamp(s.fill_at).floor("min")] if len(bars) else bars
     seen = [float(x) for x in after.h] if len(after) else []
     if last is not None:
         seen.append(float(last))

@@ -259,3 +259,14 @@ def test_the_rest_ignores_a_bar_that_closed_before_the_half_sold():
 
 def test_risk_from_the_price_the_entry_pays():
     assert sl.mom_risk_ok(5.71, 5.62) and not sl.mom_risk_ok(5.64, 5.62) and not sl.mom_risk_ok(6.00, 5.62)
+
+
+def test_a_spike_before_the_fill_does_not_count_as_a_new_high():
+    fill = "2024-03-01T13:15:30+00:00"                                       # 08:15:30
+    spike = bars([(5.10, 5.20, 5.09, 5.12, 50_000)], start="08:15")           # 08:15 bar: 5.20 at 08:15:10
+    stall = bars([(5.10, 5.20, 5.09, 5.12, 50_000)] + [(5.12, 5.12, 5.08, 5.10, 20_000)] * 3, start="08:15")
+    s = sl.MomExit(entry=5.12, stop0=5.00, qty0=100, fill_at=fill, ref=5.12)
+    t = pd.Timestamp(fill)
+    assert sl.mom_exit_step(s, t + pd.Timedelta(seconds=20), 495, 5.11, 5.12, spike) is None and not s.new_high
+    assert sl.mom_exit_step(s, t + pd.Timedelta(minutes=2), 497, 5.09, 5.10, stall.iloc[:3]) is None
+    assert sl.mom_exit_step(s, t + pd.Timedelta(minutes=3), 498, 5.09, 5.10, stall) == ("all", "quick_fail")

@@ -1030,7 +1030,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
 
     oms: MultiOMS = (WatchedOMS(broker, guard=guard, context=context, persist=store.save, on_entry=on_entry,
                                 strategy=STRATEGY, sleep=sleep, clock=lambda: clock().timestamp(),
-                                exit_price=mom_exit_price) if mom else
+                                exit_price=mom_exit_price,
+                                # only today's own v2 plans: a held or adopted position keeps a resting stop
+                                watched=lambda p: isinstance(p, MomPlan) and p.date == day.isoformat()) if mom else
                      OMS(broker, guard=guard, context=context, persist=store.save, on_entry=on_entry,
                          strategy=STRATEGY, sleep=sleep, clock=lambda: clock().timestamp()))
     mday = sl.MomDay(budget=max(va.equity, 0.0) * sl.MOM_RISK_PCT / 100)    # the day's v2 limits; 1R in US$
@@ -2359,7 +2361,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                     for p in in_play:
                         q = qty.get(p.symbol, 0)
                         # a stop the runner watches (Gap Hunter v2) rests nowhere: X3 is not its check (`watch_blind` is)
-                        bare = q > 0 and not oms.watches_stops and not oms.held_for_exit(p) \
+                        bare = q > 0 and not oms.watches(p) and not oms.held_for_exit(p) \
                             and oms.stop_cover(p.symbol) < q
                         bare_polls[p.trade_id] = bare_polls.get(p.trade_id, 0) + 1 if bare else 0
                         if bare and not xfired:                # once a stop has fired, it is not journaled again

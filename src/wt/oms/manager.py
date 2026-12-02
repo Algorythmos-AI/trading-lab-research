@@ -132,18 +132,18 @@ class OMS:
         self.unguarded = unguarded
         self._gone: set[str] = set()        # ids get_order has reported cancelled or rejected: never resting again
 
-    @property
-    def watches_stops(self) -> bool:
-        """True when the runner, not a resting order, holds the stop (wt.oms.watched): reconcile then places none."""
+    def watches(self, p: TradePlan | None) -> bool:
+        """True when the runner, not a resting order, holds this plan's stop (wt.oms.watched): no stop is placed
+        for it, by the plan's own steps or by reconcile."""
         return False
 
     def _entry_order(self, p: TradePlan) -> Order:
         return Order(p.entry_id, p.symbol, "buy", p.qty, "stop_limit", limit_price=p.limit, stop_price=p.trigger,
                      tif="day")
 
-    def _sell_order(self, cid: str, symbol: str, qty: int, limit_price: float | None, market: bool) -> Order:
+    def _sell_order(self, p: TradePlan, cid: str, qty: int, limit_price: float | None, market: bool) -> Order:
         """An exit or part sale. A subclass may refuse to build one (GuardRejected): nothing is sent then."""
-        return Order(cid, symbol, "sell", qty, "market" if market else "limit",
+        return Order(cid, p.symbol, "sell", qty, "market" if market else "limit",
                      limit_price=None if market else limit_price, tif="day")
 
     # ---- plumbing -------------------------------------------------------------------------------
@@ -456,7 +456,7 @@ class OMS:
         p.state = "exiting"
         self._persist(p)
         try:
-            self._submit(self._sell_order(p.exit_id, p.symbol, min(qty, p.filled_qty), limit_price, market),
+            self._submit(self._sell_order(p, p.exit_id, min(qty, p.filled_qty), limit_price, market),
                          protective=True)
         except (SubmitFailed, BrokerRejected, GuardRejected) as e:
             self._note(p, "exit_failed", reason, str(e))
@@ -553,7 +553,7 @@ class OMS:
                 resting -= o.qty - o.filled_qty
                 acts.append(f"cancelled excess sell {o.client_order_id} {sym} x{o.qty - o.filled_qty}")
             stop_qty = sum(o.qty - o.filled_qty for o in remaining if o.type in ("stop", "stop_limit"))
-            if q <= 0 or stop_qty >= q or self.watches_stops:
+            if q <= 0 or stop_qty >= q or (plan is not None and plan.symbol == sym and self.watches(plan)):
                 continue
             try:
                 if plan is not None and plan.symbol == sym and plan.active and plan.filled_qty:

@@ -89,3 +89,24 @@ def test_watch_off_is_multioms(tmp_path):
     oms.watch = False
     oms.ensure_stop(p)
     assert [(o.type, o.tif) for o in b.own_sells("ABC")] == [("stop", "gtc")]
+
+
+def test_a_plan_it_does_not_watch_keeps_a_resting_stop_and_ordinary_exits(tmp_path):
+    b = SimBroker()
+
+    def ctx(symbol):
+        return Context(now=NOW, position_qty=sum(p.qty for p in b.positions() if p.symbol == symbol),
+                       open_orders=b.open_orders(), kill=False, latched=False, session_open=NOW.replace(hour=7),
+                       session_close=NOW.replace(hour=16), entries_today=0, orders_today=0, environ={"MODE": "paper"})
+    oms = WatchedOMS(b, guard=PreTradeGuard(LIMITS), context=ctx, persist=MultiPlanStore(tmp_path).save,
+                     strategy="S", sleep=lambda _s: None, sell_timeout_s=1.0, confirm_polls=2, poll_s=0.0,
+                     exit_price=lambda s: 5.70, watched=lambda p: p.date == "2026-12-01")
+    old = MultiPlan(date="2026-11-30", strategy="S", symbol="ABC", qty=20, trigger=5.71, limit=5.81, stop=5.62,
+                    target=0.0, filled_qty=20, avg_entry=5.75, state="in_position", entry_counted=True)
+    b.pos["ABC"] = __import__("wt.core.types", fromlist=["Position"]).Position("ABC", 20, 5.75)
+    assert not oms.watches(old)
+    oms.ensure_stop(old)
+    assert [(o.type, o.tif) for o in b.own_sells("ABC")] == [("stop", "gtc")]
+    assert not oms.exit_now(old, None, reason="adopted_exit", market=True)      # nobody takes it: it times out
+    assert [o.type for o in b.own_sells("ABC")] == ["stop"]                     # re-protected with a stop
+    assert any(o.type == "market" and not o.extended_hours for o in b.orders.values())
