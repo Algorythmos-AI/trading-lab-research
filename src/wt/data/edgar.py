@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 
 import pandas as pd
 import requests
 
 from wt.core.config import DATA_DIR  # noqa: E402
+from wt.data.corpactions import SplitFactors  # noqa: E402
 
 UA = {"User-Agent": "wt-research personal-trading-research-bot"}
 AVAIL_LAG_DAYS = 5
@@ -68,25 +70,34 @@ def build(start_year: int = 2018) -> pd.DataFrame:
 
 
 class SharesOutstanding:
-    """Lookup: latest shares outstanding KNOWN on a given date (None if unknown)."""
+    """Lookup: latest shares outstanding KNOWN on a given date (None if unknown).
 
-    def __init__(self):
+    `split_factors`: a callable returning the current corpactions.SplitFactors (called on every lookup, since a
+    SplitStore replaces its factors when it refreshes). Given, a count is put on the asking day's share basis with
+    the splits since the count's own date (`end`, the cover-page date), so a 1:100 reverse split after the filing no
+    longer reports 100x the shares (DEC-0085). Splits between `end` and `known_from` count too: the cover page
+    predates them. Without it the reported count is returned as it was filed (the research scripts)."""
+
+    def __init__(self, split_factors: Callable[[], SplitFactors] | None = None):
         so = pd.read_parquet(OUT)
         self.map = dict(pd.read_parquet(MAP)[["ticker", "cik"]].itertuples(index=False))
-        self.by_cik = {cik: g.sort_values("known_from")[["known_from", "shares"]].to_records(index=False)
+        self.by_cik = {cik: g.sort_values("known_from")[["known_from", "shares", "end"]].to_records(index=False)
                        for cik, g in so.groupby("cik")}
+        self.split_factors = split_factors
 
     def asof(self, ticker: str, date) -> float | None:
         cik = self.map.get(ticker)
         recs = self.by_cik.get(cik) if cik is not None else None
         if recs is None:
             return None
-        val = None
-        for known_from, shares in recs:
+        val, end = None, None
+        for known_from, shares, filed_end in recs:
             if known_from <= date:
-                val = float(shares)
+                val, end = float(shares), filed_end
             else:
                 break
+        if val is not None and self.split_factors is not None:
+            val = self.split_factors().shares_asof(ticker, end, date, val)
         return val
 
 

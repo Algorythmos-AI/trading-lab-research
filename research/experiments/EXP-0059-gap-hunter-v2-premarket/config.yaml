@@ -1,0 +1,34 @@
+# EXP-0059: Gap Hunter v2, the pre-market momentum rule (DEC-0086).
+# A forward experiment in paper from its first session. No development-span or holdout data is read.
+experiment: EXP-0059
+status: registered              # DEC-0086 proposed 2026-12-02; counts from the first session on the host at or after both DEC-0085's switch date and DEC-0086's acceptance
+decision: DEC-0086
+hypotheses: [HYP-0076]
+trials: 1                       # family S, now 5; the global count stays at 87
+question: >
+  Does trading the highest-ranked of the top three qualifying % gainers pre-market, with DEC-0086's first-pullback and level-break entries,
+  have positive mean R per closed trade in the paper book?
+driver: python -m wt.live.runner_s            # job paper-s, started before 07:00 New York (owner-path schedule change)
+book: research/experiments/EXP-0051-sleeve-s-paper-book/config.yaml   # the same book, limits, day stop and stop rule (DEC-0066), plus DEC-0086's day limits
+inputs:
+  snapshot: Alpaca whole-market snapshots each minute, SIP named on every request (DEC-0064)
+  bars: SIP one-minute bars from 04:00, extended hours included
+  float: data/edgar shares tables on the split basis (DEC-0085)
+  news: DEC-0081's store (fresh news = an item between 04:00 and the signal)
+  journal: data/live/smallcap_journal.jsonl   # PRIVATE; on the host, never in git
+first_session: the first session at or after DEC-0085's switch date and DEC-0086's acceptance in which the v2 code runs on the host
+counts_first:                   # reported every session from the first; no R until too_few is passed
+  - sessions; minutes with at least one qualifying name; qualifying names per session
+  - minutes a candidate had an m1 or m2 trigger, by rank; triggers vetoed, by veto
+  - orders sent; filled; cancelled unfilled; refused by the spread or size rule
+  - exits by kind (stop, quick fail, first target, trail, 10:00)
+measures:
+  primary: mean R per closed trade, 95% bootstrap interval, sessions resampled (HYP-0076)
+  too_few: {trades: 30, sessions: 20}   # no verdict before both are reached
+  verdict: positive when the interval's lower bound is above 0; negative when its upper bound is below 0; otherwise undecided, and the trial runs to 60 sessions, then is read once more
+  cost_haircut: DEC-0074's H1 and H2, reported beside paper R, gating nothing
+  execution:
+    - fill minus trigger, and fill against the quote journaled at the decision, in cents and in R
+    - signals blocked, by blocker
+reports:
+  never: [a setup name, a headline, a catalyst category, a symbol]   # AGENTS.md data classes; trials are named by id

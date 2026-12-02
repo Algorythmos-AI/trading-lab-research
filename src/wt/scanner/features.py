@@ -137,6 +137,18 @@ def _append_missing(path, new: pd.DataFrame) -> None:
     atomic_replace(path, write)
 
 
+def adjust_pm_volume(base: pd.DataFrame, splits, d: dt.date) -> pd.DataFrame:
+    """Pre-market volume rows (symbol, date, pm_volume, ...) from the cache, put on session d's share basis with the
+    split factors (`splits`: corpactions.SplitFactors): pm_volume * f(t) / f(d) (DEC-0085). The cache keeps raw
+    shares, since the right scale depends on the day asking. Dollar volume does not change across a split."""
+    if not len(base) or "pm_volume" not in base:
+        return base
+    out = base.copy()
+    out["pm_volume"] = [splits.shares_asof(s, t, d, float(v)) if v else float(v)
+                        for s, t, v in zip(out.symbol, out.date, out.pm_volume, strict=True)]
+    return out
+
+
 def fetch_pm(a: AlpacaREST, cache: PMCache, symbols: list[str], dates: list[dt.date]) -> None:
     need = cache.missing(symbols, dates)
     if not need:
