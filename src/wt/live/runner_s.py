@@ -2130,7 +2130,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         if at is not None and (pd.Timestamp(now) - at).total_seconds() < PDT_READ_EVERY_S:
             return pdt_cache
         try:
-            a = broker.account()
+            a = with_deadline(broker.account, deadline_s=5.0)   # never stalls the poll that manages exits
             got = {"equity": float(a.equity), "daytrade_count": a.daytrade_count, "pdt": a.pattern_day_trader}
         except Exception:  # noqa: BLE001
             got = {"equity": None, "daytrade_count": None, "pdt": None}
@@ -2422,6 +2422,11 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             px = sl.exit_limit_k(bid, k)
             oms.exit_now(p, px, reason=reason)
         sent = bool(p.exit_id) and p.exit_id != before
+        if sent:
+            try:
+                sent = sl.exit_reached(with_deadline(oms.b.get_order, p.exit_id, deadline_s=5.0))
+            except Exception:  # noqa: BLE001 — unknown: not counted as a miss (the next try is the same, never wider)
+                sent = False
         if sent:
             p.wt.setdefault("bids", {})[p.exit_id] = bid           # the quote the try was decided on
         if sent and (how == "market" or k > 1):

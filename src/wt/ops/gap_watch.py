@@ -100,13 +100,16 @@ def v2_finding(now: dt.datetime, close_dt: dt.datetime | None, runner_alive: boo
                    "runbook.", 5)
 
 
-def v2_open_positions(plans: Path) -> int:
-    """Gap Hunter v2 plans holding shares (`kind` mom)."""
+def v2_open_positions(plans: Path, day: dt.date) -> int:
+    """Today's Gap Hunter v2 plans holding shares (`kind` mom, `date` today). Only today's are watched with no stop at
+    the broker: a plan from an earlier session keeps its resting GTC stop until it is sold (DEC-0086 note of
+    2026-12-02), and a stale file from a crash must not page every morning."""
     n = 0
     for f in sorted(plans.glob("*.json")) if plans.exists() else []:
         try:
             raw = json.loads(f.read_text())
-            n += raw.get("kind") == "mom" and raw.get("state") in ("in_position", "exiting")
+            n += (raw.get("kind") == "mom" and raw.get("state") in ("in_position", "exiting")
+                  and str(raw.get("date", ""))[:10] == day.isoformat())
         except (OSError, json.JSONDecodeError, AttributeError):
             continue
     return n
@@ -176,7 +179,7 @@ def run(now: dt.datetime | None = None, alerts: Any = None) -> list[str]:
     alive = locks.is_held(runner_s.RUNNER_LOCK)
     found = findings(now, s.open if s else None, s.close if s else None, last_runs().get("paper-s"),
                      alive, armed_on(rows, today), open_positions(runner_s.PLANS))
-    v2 = v2_finding(now, s.close if s else None, alive, v2_open_positions(runner_s.PLANS))
+    v2 = v2_finding(now, s.close if s else None, alive, v2_open_positions(runner_s.PLANS, today))
     if v2 is not None:
         found.append(v2)
     day = today.isoformat()

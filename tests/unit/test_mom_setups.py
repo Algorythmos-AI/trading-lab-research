@@ -291,6 +291,19 @@ def test_the_exit_ladder():
     rth = 9 * 60 + 40
     assert [sl.exit_try(m, rth, "stop") for m in range(3)] == [("limit", 1), ("limit", 1), ("market", 0)]
     assert sl.exit_try(0, 10 * 60, "time_1000") == ("market", 0)
+    assert sl.exit_try(1, 10 * 60, "quick_fail") == ("market", 0)      # decided at 09:59, missed once: market at 10:00
+    assert sl.exit_try(0, 10 * 60 + 3, "trail") == ("market", 0)
+
+
+def test_an_exit_try_counts_as_a_miss_only_when_the_broker_had_it():
+    from dataclasses import replace
+
+    from wt.core.types import Order, OrderStatus
+    o = Order(symbol="X", side="sell", qty=1, type="limit", limit_price=1.0, client_order_id="x")
+    assert not sl.exit_reached(None)                               # refused before it was sent (no fresh bid)
+    assert sl.exit_reached(replace(o, status=OrderStatus.CANCELED))
+    assert sl.exit_reached(replace(o, status=OrderStatus.FILLED))
+    assert not sl.exit_reached(replace(o, status=OrderStatus.REJECTED))
     assert sl.exit_limit_k(5.00, 1) == 4.90 and sl.exit_limit_k(5.00, 3) == 4.70 and sl.exit_limit_k(2.00, 2) == 1.88
 
 

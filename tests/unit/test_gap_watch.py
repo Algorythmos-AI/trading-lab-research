@@ -181,8 +181,13 @@ def test_a_v2_position_with_no_runner_pages_from_the_pre_market_to_the_close():
 def test_only_v2_plans_holding_shares_count(tmp_path):
     plans = tmp_path / "plans"
     plans.mkdir()
-    for name, raw in (("a", {"kind": "mom", "state": "in_position"}), ("b", {"kind": "mom", "state": "closed"}),
-                      ("c", {"kind": "gap", "state": "in_position"}), ("d", {"kind": "mom", "state": "exiting"})):
+    today = "2026-12-03"
+    for name, raw in (("a", {"kind": "mom", "state": "in_position", "date": today}),
+                      ("b", {"kind": "mom", "state": "closed", "date": today}),
+                      ("c", {"kind": "gap", "state": "in_position", "date": today}),
+                      ("d", {"kind": "mom", "state": "exiting", "date": today}),
+                      ("f", {"kind": "mom", "state": "in_position", "date": "2026-12-02"}),   # held over: its GTC stop rests
+                      ("g", {"kind": "mom", "state": "in_position"})):                        # no date: not today's
         (plans / f"{name}.json").write_text(json.dumps(raw))
     (plans / "e.json").write_text("not json")
-    assert gw.v2_open_positions(plans) == 2
+    assert gw.v2_open_positions(plans, dt.date(2026, 12, 3)) == 2

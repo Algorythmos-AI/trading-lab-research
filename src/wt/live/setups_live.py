@@ -47,6 +47,7 @@ import pandas as pd
 from wt.backtest.engine import EntrySignal
 from wt.backtest.management import ema as _engine_ema
 from wt.core.clock import ET
+from wt.core.types import OrderStatus
 from wt.signals.bars import PM_OPEN, RTH_OPEN, bucket_complete_at, et_minutes, resample_clock
 from wt.signals.common import ema
 from wt.signals.musts import first_minute_volume_ok, nearest_above, reward_risk_ok, spread_ok
@@ -1101,11 +1102,18 @@ def last_too_old(age_s: float | None, now_min: int) -> bool:
 
 def exit_try(misses: int, now_min: int, reason: str) -> tuple[str, int]:
     """How the next exit order is sent after `misses` missed tries: ("market", 0) or ("limit", pad multiple).
-    From 09:30 a market sell after two missed limits, and at 10:00 at once; before 09:30 the pad widens."""
+    From 09:30 a market sell after two missed limits, and from 10:00 at once, whatever reason was decided (a quick
+    fail decided at 09:59 is not tried again as a limit at 10:00); before 09:30 the pad widens."""
     after_open = now_min >= MOM_OPEN_VETO_MIN
-    if after_open and (reason == "time_1000" or misses >= EXIT_MARKET_AFTER):
+    if after_open and (now_min >= MOM_FLAT_MIN or reason == "time_1000" or misses >= EXIT_MARKET_AFTER):
         return "market", 0
     return "limit", 1 if after_open else min(misses + 1, EXIT_PAD_STEPS)
+
+
+def exit_reached(order: Any) -> bool:
+    """Did an exit try reach the broker (an order it knows, not one it rejected)? A try the guard refused before it
+    was sent, e.g. with no fresh bid, is not a miss: it neither widens the pad nor counts toward the page."""
+    return order is not None and getattr(order, "status", None) != OrderStatus.REJECTED
 
 
 def exit_limit_k(bid: float, k: int) -> float:
