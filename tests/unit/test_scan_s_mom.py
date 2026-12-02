@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from wt.live import scan_s as ss
+from wt.live.setups_live import DailyRoom
 
 DAY, PREV = dt.date(2024, 3, 1), dt.date(2024, 2, 29)
 
@@ -84,6 +85,7 @@ class FakeRest:
 
     def bars(self, symbols, tf, start, end, feed=None, adjustment="raw"):
         self.calls.append((tf, start, end))
+        self.adj = getattr(self, "adj", []) + [adjustment]
         if tf == "1Day":
             return pd.DataFrame({"symbol": "A", "t": [pd.Timestamp(ts(d, "00:00")) for d in self.sessions], "c": 4.0})
         d = pd.Timestamp(start).tz_convert("America/New_York").date()
@@ -106,10 +108,193 @@ def test_the_baseline_reaches_ten_and_the_offering_window_is_thirty_sessions_wit
     sc._context(["A"])
     assert sc.names["A"].offering is False
     assert all(pd.Timestamp(e).tz_convert("America/New_York").strftime("%H:%M") == "10:00"
-               for tf, _, e in rest.calls if tf == "1Min")
+               for (tf, _, e), adj in zip(rest.calls, rest.adj, strict=True) if tf == "1Min" and adj == "raw")
     win = dict(ss.window_volumes(sc.names["A"].base, sessions[-20:], 9 * 60 + 45))
     assert win[sessions[-1]] == 100.0 * (5 * 60 + 45)                        # 04:00 to 09:45, past the open
     sc.names.clear()
     seen["at"] = ts(sessions[-29], "12:00")                                  # the 30th
     sc._context(["A"])
     assert sc.names["A"].offering is True
+
+
+# ---- DEC-0088: news, the leader, foreign listings, the MACD seed and the forming minute ---------------------------------
+def test_the_forming_minute_volume():
+    now = pd.Timestamp(ts(DAY, "08:00")) + pd.Timedelta(seconds=20)
+    closed = mb(DAY, [("07:58", 1_000.0), ("07:59", 2_000.0)])
+    sn = ss.MomSnap(6.5, 5.0, 6.49, 6.51, minute_bar=(pd.Timestamp(ts(DAY, "08:00")), 700.0), day_volume=4_000.0)
+    assert ss.forming_volume(sn, closed, now) == 700.0                   # the snapshot's bar is this minute's
+    sn = ss.MomSnap(6.5, 5.0, 6.49, 6.51, minute_bar=(pd.Timestamp(ts(DAY, "07:59")), 2_000.0), day_volume=4_000.0)
+    assert ss.forming_volume(sn, closed, now) == 1_000.0                 # the day's volume less the closed bars
+    assert ss.forming_volume(ss.MomSnap(6.5, 5.0, 6.49, 6.51), closed, now) is None
+
+
+def test_the_snapshot_carries_todays_volume_and_the_minute_bar():
+    s = {**snap(bar_day=DAY), "prevDailyBar": {"t": ts(PREV, "00:00"), "c": 4.0},
+         "minuteBar": {"t": ts(DAY, "07:29"), "v": 500}}
+    s["dailyBar"]["v"] = 9_000
+    got = ss.parse_mom_snapshot(s, DAY, PREV)
+    assert got.day_volume == 9_000.0 and got.minute_bar == (pd.Timestamp(ts(DAY, "07:29")), 500.0)
+    assert ss.parse_mom_snapshot(snap(), DAY, PREV).day_volume is None   # yesterday's daily bar: not today's volume
+
+
+class NewsRest:
+    def __init__(self, items=None, fail=False):
+        self.items, self.fail, self.asked = items or [], fail, []
+
+    def news(self, symbols, start, end):
+        self.asked.append((start, end))
+        if self.fail:
+            raise ConnectionError("down")
+        return self.items
+
+
+def scanner(rest, **kw):
+    return ss.MomScanner(rest, DAY, [PREV], ["A", "B"], lambda: pd.Timestamp(ts(DAY, "08:00")), **kw)
+
+
+def test_fresh_news_is_an_item_in_the_day_before_the_minute():
+    now = pd.Timestamp(ts(DAY, "08:00")).to_pydatetime()
+    items = [{"symbols": ["A"], "headline": "x", "created_at": ts(PREV, "08:30")},   # 23.5 hours before
+             {"symbols": ["B"], "headline": "y", "created_at": ts(PREV, "07:30")}]   # 24.5 hours before
+    rest = NewsRest(items)
+    buy, fresh = scanner(rest)._news(["A", "B"], now)
+    assert fresh == {"A": True, "B": False} and buy == {"A": False, "B": False}
+    assert pd.Timestamp(rest.asked[0][0]) == pd.Timestamp(ts(PREV, "08:00"))       # 24 h back, before 16:00
+
+
+def test_unread_news_is_unknown():
+    buy, fresh = scanner(NewsRest(fail=True))._news(["A"], pd.Timestamp(ts(DAY, "08:00")).to_pydatetime())
+    assert buy == {"A": None} and fresh == {"A": None}
+
+
+def test_the_macd_seed_is_the_previous_session_split_adjusted():
+    class SeedRest(FakeRest):
+        def bars(self, symbols, tf, start, end, feed=None, adjustment="raw"):
+            if tf == "1Min" and adjustment == "split":
+                t = pd.date_range(pd.Timestamp(ts(PREV, "15:00")), periods=3, freq="1min")
+                return pd.DataFrame({"symbol": "A", "t": t, "c": [1.0, 2.0, 3.0], "v": 1.0})
+            return super().bars(symbols, tf, start, end, feed, adjustment)
+    sessions = list(pd.bdate_range("2024-01-15", periods=35).date)
+    day = sessions.pop()
+    sc = ss.MomScanner(SeedRest(sessions), day, sessions, ["A"], lambda: pd.Timestamp(ts(day, "08:00")))
+    sc._context(["A"])
+    assert sc.names["A"].seed.tolist() == [1.0, 2.0, 3.0]
+    assert sc.live_inputs("A", None, pd.Timestamp(ts(day, "08:00")))["seed"].tolist() == [1.0, 2.0, 3.0]
+
+
+def test_a_failed_seed_read_leaves_no_seed():
+    class NoSeed(FakeRest):
+        def bars(self, symbols, tf, start, end, feed=None, adjustment="raw"):
+            if adjustment == "split" and tf == "1Min":
+                raise ConnectionError("down")
+            return super().bars(symbols, tf, start, end, feed, adjustment)
+    sessions = list(pd.bdate_range("2024-01-15", periods=35).date)
+    day = sessions.pop()
+    sc = ss.MomScanner(NoSeed(sessions), day, sessions, ["A"], lambda: pd.Timestamp(ts(day, "08:00")))
+    sc._context(["A"])
+    assert len(sc.names["A"].seed) == 0
+
+
+def test_foreign_listings_from_the_asset_names():
+    from wt.data.universe import foreign_listing, foreign_symbols
+    assert foreign_listing("Acme Holdings Ltd Class A Ordinary Shares")
+    assert foreign_listing("Foo Corp American Depositary Shares")
+    assert foreign_listing("Bar Inc ADR") and foreign_listing("Baz plc Sponsored ADS")
+    assert not foreign_listing("Acme Inc Common Stock") and not foreign_listing("Maple Corp Common Shares")
+    assert not foreign_listing(None)
+    assets = pd.DataFrame({"symbol": ["A", "B"], "name": ["A Ltd Ordinary Shares", "B Inc Common Stock"]})
+    assert foreign_symbols(assets) == frozenset({"A"}) and foreign_symbols(assets[["symbol"]]) == frozenset()
+
+
+SKY = DailyRoom(1.0, ())
+
+
+class StubScanner(ss.MomScanner):
+    """The minute scan with its reads stubbed: today's bars, the day context and the news are given."""
+    def __init__(self, snaps, ctx, vol=None, **kw):
+        super().__init__(None, DAY, [PREV], sorted(snaps), lambda: pd.Timestamp(ts(DAY, "08:00")), **kw)
+        self.snaps_, self.ctx_, self.vol, self.read = snaps, ctx, vol or {}, []
+        self.daily_: dict = {}
+
+    def snapshots(self):
+        return self.snaps_
+
+    def refresh_bars(self, syms, now):
+        for s in syms:                                  # 2M shares (or `vol`) at the last price, from 07:00
+            p = self.snaps_[s].last
+            self.bars[s] = pd.DataFrame({"t": [pd.Timestamp(ts(DAY, "07:00"))], "o": p, "h": p, "l": p, "c": p,
+                                         "v": [self.vol.get(s, 2_000_000.0)]})
+
+    def _context(self, syms):
+        for s in syms:
+            if s not in self.names:
+                self.read.append(s)
+                base = pd.DataFrame({"t": [pd.Timestamp(ts(PREV, "07:00"))], "v": [10_000.0]})
+                self.names[s] = ss.MomName(self.ctx_[s], base, ss.split_table(pd.DataFrame(), pd.DataFrame(), DAY),
+                                           4_000_000.0, False, daily=self.daily_.get(s, SKY))
+
+    def _news(self, syms, now):
+        return {s: False for s in syms}, {s: True for s in syms}
+
+
+def test_the_leader_is_ranked_on_the_split_basis_and_foreign_names_are_marked():
+    snaps = {"K": ss.MomSnap(6.5, 5.0, 6.49, 6.51), "L": ss.MomSnap(9.0, 3.0, 8.99, 9.01)}
+    # L: +200% on its raw close, +12.5% on the split basis, and too thin for today's-bars rules (no context read)
+    sc = StubScanner(snaps, {"K": 5.0, "L": 8.0}, vol={"L": 500_000.0}, foreign=frozenset({"K"}))
+    res, _ = sc.minute(pd.Timestamp(ts(DAY, "08:00")).to_pydatetime())
+    assert [(c.symbol, c.foreign) for c in res.candidates] == [("K", True)]
+    assert "leader_failed" not in res.notes and sc.read == ["K", "L"]          # L's context read for the leader
+    sc = StubScanner(snaps, {"K": 5.0, "L": 3.0}, vol={"L": 500_000.0})          # a real +200%: it leads, and fails
+    res, _ = sc.minute(pd.Timestamp(ts(DAY, "08:00")).to_pydatetime())
+    assert res.candidates == () and res.notes.get("leader_volume") == 1
+
+
+def test_a_leader_failing_a_rule_sits_the_scan_out():
+    snaps = {"K": ss.MomSnap(6.5, 5.0, 6.49, 6.51), "L": ss.MomSnap(9.0, 5.0, 8.80, 9.01)}   # L: a 21-cent spread
+    sc = StubScanner(snaps, {"K": 5.0, "L": 5.0})
+    res, _ = sc.minute(pd.Timestamp(ts(DAY, "08:00")).to_pydatetime())
+    assert res.candidates == () and res.notes.get("leader_spread") == 1
+
+
+def test_a_leader_without_room_or_with_room_unknown_keeps_the_minute_live():
+    snaps = {"K": ss.MomSnap(6.5, 5.0, 6.49, 6.51)}
+    for daily in (None, DailyRoom(6.55, (6.6,))):                 # unknown, and resistance 5 cents over the price
+        sc = StubScanner(snaps, {"K": 5.0})
+        sc.daily_ = {"K": daily}
+        res, _ = sc.minute(pd.Timestamp(ts(DAY, "08:00")).to_pydatetime())
+        assert [c.symbol for c in res.candidates] == ["K"] and res.failed == {} and "leader_failed" not in res.notes
+        assert sc.live_inputs("K", None, pd.Timestamp(ts(DAY, "08:00")))["daily"] == daily   # the entries decide
+
+
+def test_daily_room_from_split_adjusted_prior_sessions():
+    days = list(pd.bdate_range(end=str(PREV), periods=260).date)
+    adj = pd.DataFrame({"t": [pd.Timestamp(ts(d, "00:00")) for d in days + [DAY]],
+                        "c": [4.0] * 59 + [5.0] * 201 + [99.0], "h": [9.0] * 8 + [6.0] * 252 + [99.0]})
+    d = ss.daily_room(adj, DAY)                                    # today's row is not read
+    assert d.sma200 == pytest.approx(5.0) and len(d.highs) == 252 and max(d.highs) == 6.0
+    young = ss.daily_room(adj.iloc[-51:], DAY)                     # 50 prior sessions: no SMA, the highs it has
+    assert young.sma200 is None and len(young.highs) == 50
+    assert ss.daily_room(adj.iloc[-1:], DAY) is None                # today's row only: no prior bar, unknown
+    assert ss.daily_room(adj[["t", "c"]], DAY) is None and ss.daily_room(None, DAY) is None
+
+
+def test_a_forward_split_today_does_not_hide_the_leader():
+    # 2-for-1 effective today: the raw previous close 10.00 is 5.00 on today's basis; 6.50 is +30%, not -35%
+    snaps = {"S": snap(last=6.5, prev=10.0)}
+    assert ss.mom_prefilter(snaps, DAY, PREV) == {}
+    got = ss.mom_prefilter(snaps, DAY, PREV, {"S": 2.0})
+    assert got["S"].prev_close == pytest.approx(5.0) and got["S"].prev_close_raw == 10.0
+
+
+def test_split_factors_from_raw_and_adjusted_previous_closes():
+    class DailyRest:
+        def bars(self, symbols, tf, start, end, feed=None, adjustment="raw"):
+            c = {"A": 10.0, "B": 4.0} if adjustment == "raw" else {"A": 5.0, "B": 4.0}
+            return pd.DataFrame({"symbol": list(c), "t": pd.Timestamp(ts(PREV, "00:00")), "c": list(c.values())})
+    assert ss.split_factors(DailyRest(), ["A", "B"], PREV, DAY) == {"A": 2.0}
+
+
+def test_unknown_foreign_classification_sizes_every_name_as_foreign():
+    snaps = {"K": ss.MomSnap(6.5, 5.0, 6.49, 6.51)}
+    res, _ = StubScanner(snaps, {"K": 5.0}, foreign=None).minute(pd.Timestamp(ts(DAY, "08:00")).to_pydatetime())
+    assert [(c.symbol, c.foreign) for c in res.candidates] == [("K", True)]

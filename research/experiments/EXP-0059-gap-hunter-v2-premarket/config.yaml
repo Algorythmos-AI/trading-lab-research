@@ -3,6 +3,7 @@
 experiment: EXP-0059
 status: registered              # DEC-0086 proposed 2026-12-02; counts from the first session on the host at or after both DEC-0085's switch date and DEC-0086's acceptance
 decision: DEC-0086
+amended_by: DEC-0088                # before the first session: room, leader, foreign, fresh news, and five execution choices; no new trial
 hypotheses: [HYP-0076]
 trials: 1                       # family S, now 5; the global count stays at 87
 question: >
@@ -14,11 +15,13 @@ inputs:
   snapshot: Alpaca whole-market snapshots each minute, SIP named on every request (DEC-0064)
   bars: SIP one-minute bars from 04:00, extended hours included
   float: data/edgar shares tables on the split basis (DEC-0085)
-  news: DEC-0081's store (fresh news = an item between 04:00 and the signal)
+  news: DEC-0081's store (fresh news = an item in the 24 hours before the minute; needed before 09:30 only; unread fails the name, DEC-0088 rule d)
+  assets: data/daily/assets.parquet names, for the foreign-listing half size (DEC-0088 rule c)
   journal: data/live/smallcap_journal.jsonl   # PRIVATE; on the host, never in git
 first_session: the first session at or after DEC-0085's switch date and DEC-0086's acceptance in which the v2 code runs on the host
 counts_first:                   # reported every session from the first; no R until too_few is passed
   - sessions; minutes with at least one qualifying name; qualifying names per session
+  - minutes sat out because the leader failed (DEC-0088), by the leader's failure code
   - minutes a candidate had an m1 or m2 trigger, by rank; triggers vetoed, by veto
   - orders sent; filled; cancelled unfilled; refused by the spread or size rule
   - exits by kind (stop, quick fail, first target, trail, 10:00)

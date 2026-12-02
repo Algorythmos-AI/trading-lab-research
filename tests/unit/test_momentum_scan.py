@@ -11,7 +11,7 @@ from wt.scanner import momentum as m
 def reading(**kw) -> m.Reading:
     base = dict(symbol="AAA", last=6.50, prev_close=5.00, volume=2_000_000.0, dollar_volume=12_000_000.0, rvol=20.0,
                 float_shares=4_000_000.0, bid=6.49, ask=6.51, buyout=False, offering_recent=False, hod=6.80,
-                hod_min=8 * 60, vwap=6.00)
+                hod_min=8 * 60, vwap=6.00, minute=8 * 60, fresh_news=True)
     base.update(kw)
     return m.Reading(**base)
 
@@ -91,9 +91,8 @@ def test_unknown_float_only_at_rank_one_with_fifty_times_and_half_size():
     other = reading(symbol="K")
     s = m.scan([top, other])
     assert [(c.rank, c.symbol, c.size) for c in s.candidates] == [(1, "U", 0.5), (2, "K", 1.0)]
-    s = m.scan([replace(top, rvol=49.0), other])
-    assert [(c.rank, c.symbol) for c in s.candidates] == [(2, "K")]
-    assert s.notes == {"float_unknown_dropped": 1}
+    s = m.scan([replace(top, rvol=49.0), other])                  # the leader is not admitted: the scan sits out
+    assert s.candidates == () and s.notes == {"leader_failed": 1, "leader_float_unknown": 1}
     second = reading(symbol="V", last=6.6, hod=6.7, bid=6.59, ask=6.61, float_shares=None, rvol=90.0)
     s = m.scan([reading(symbol="K", last=8.0, hod=8.1, bid=7.99, ask=8.01), second,
                 reading(symbol="L", last=6.55, hod=6.7, bid=6.54, ask=6.56),
@@ -104,3 +103,45 @@ def test_unknown_float_only_at_rank_one_with_fifty_times_and_half_size():
 def test_no_name_no_candidate():
     s = m.scan([])
     assert s.candidates == () and s.qualifying == ()
+
+
+# ---- DEC-0088 rules b, c and d ------------------------------------------------------------------------------------------
+def test_news_before_the_open_needs_an_item_in_the_last_day():
+    assert m.failures(reading(fresh_news=False)) == ["news"]
+    assert m.failures(reading(fresh_news=None)) == ["news_unknown"]           # never passes silently
+    assert m.failures(reading(fresh_news=False, minute=9 * 60 + 29)) == ["news"]
+
+
+def test_no_news_condition_from_the_open():
+    assert m.failures(reading(fresh_news=False, minute=9 * 60 + 30)) == []
+    assert m.failures(reading(fresh_news=None, minute=9 * 60 + 45)) == []
+
+
+def test_news_unknown_is_counted_for_the_page():
+    s = m.scan([reading(fresh_news=None)])
+    assert s.failed == {"news_unknown": 1} and s.candidates == ()
+
+
+def test_the_leader_failing_any_rule_sits_the_minute_out():
+    lead = reading(symbol="L", last=9.0, hod=9.1, bid=8.99, ask=9.01, volume=500_000.0)   # +80%, fails volume
+    s = m.scan([lead, reading(symbol="K")])
+    assert [r.symbol for r in s.qualifying] == ["K"] and s.candidates == ()
+    assert s.notes == {"leader_failed": 1, "leader_volume": 1}
+
+
+def test_the_leader_is_ranked_before_the_other_rules_but_only_in_the_price_band():
+    high = reading(symbol="H", last=25.0, prev_close=10.0, hod=25.5, vwap=24.0, bid=24.99, ask=25.01)  # over $20
+    small = reading(symbol="S", last=6.4)                                     # +28%: not in the pool
+    s = m.scan([high, small, reading(symbol="K")])
+    assert [(c.rank, c.symbol) for c in s.candidates] == [(1, "K")] and "leader_failed" not in s.notes
+
+
+def test_a_qualifying_leader_keeps_the_top_three():
+    s = m.scan([reading(symbol="L", last=9.0, hod=9.1, bid=8.99, ask=9.01), reading(symbol="K")])
+    assert [(c.rank, c.symbol) for c in s.candidates] == [(1, "L"), (2, "K")]
+
+
+def test_a_foreign_listing_is_a_candidate_marked_foreign():
+    s = m.scan([reading(symbol="F", foreign=True)])
+    assert m.failures(reading(foreign=True)) == []
+    assert [(c.symbol, c.size, c.foreign) for c in s.candidates] == [("F", 1.0, True)]
