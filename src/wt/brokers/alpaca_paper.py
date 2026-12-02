@@ -1,6 +1,11 @@
 """Alpaca PAPER broker adapter. paper=True is hard-coded, and the paper-only lock (wt.core.safety) is asserted at
 construction and before every order, so this class can't reach a live account.
 
+Extended hours (pre-market 04:00-09:30, after-hours 16:00-20:00 New York): an order is eligible only when it says so
+(`Order.extended_hours`), and the broker accepts that only for a limit order with time in force day or gtc. Any other
+order sent before 09:30 waits for the regular session. A request for extended hours on another type, or another time
+in force, is refused here without being sent (BrokerRejected), as the broker would refuse it.
+
 Bracket/OCO orders are deliberately not used, so behaviour matches Webull (no OCO support).
 
 Reliability (audit H1, C3):
@@ -70,7 +75,7 @@ class AlpacaPaperBroker(Broker):
         return Order(client_order_id=o.client_order_id, symbol=o.symbol, side=o.side.value, qty=int(float(o.qty)),
                      type=o.order_type.value, limit_price=float(o.limit_price) if o.limit_price else None,
                      stop_price=float(o.stop_price) if o.stop_price else None,
-                     tif=getattr(o.time_in_force, "value", "day"),
+                     tif=getattr(o.time_in_force, "value", "day"), extended_hours=bool(getattr(o, "extended_hours", False)),
                      status=_MAP.get(o.status.value, OrderStatus.UNKNOWN), filled_qty=int(float(o.filled_qty or 0)),
                      avg_fill_price=float(o.filled_avg_price) if o.filled_avg_price else None, broker_id=str(o.id))
 
@@ -113,6 +118,8 @@ class AlpacaPaperBroker(Broker):
 
     def place(self, order: Order) -> Order:
         assert_paper_env()
+        if order.extended_hours and (order.type != "limit" or order.tif not in ("day", "gtc")):
+            raise BrokerRejected(f"extended hours take a limit order with tif day or gtc, not {order.type}/{order.tif}")
         side = OrderSide.BUY if order.side == "buy" else OrderSide.SELL
         tif = TimeInForce.GTC if order.tif == "gtc" else TimeInForce.DAY
         kw: dict[str, Any] = dict(symbol=order.symbol, qty=order.qty, side=side, time_in_force=tif,
@@ -121,7 +128,8 @@ class AlpacaPaperBroker(Broker):
         if order.type == "market":
             req = MarketOrderRequest(**kw)
         elif order.type == "limit":
-            req = LimitOrderRequest(limit_price=round(float(order.limit_price or 0), 2), **kw)
+            req = LimitOrderRequest(limit_price=round(float(order.limit_price or 0), 2),
+                                    extended_hours=bool(order.extended_hours), **kw)
         elif order.type == "stop":
             req = StopOrderRequest(stop_price=round(float(order.stop_price or 0), 2), **kw)
         elif order.type == "stop_limit":

@@ -4940,6 +4940,69 @@
               "maxLength": 200
             }
           }
+        },
+        "v2": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "minute": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 200
+            },
+            "qualifying": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "candidates": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "rank": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "size": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "maxItems": 2000
+            },
+            "entries": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "day_block": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 200
+            }
+          }
         }
       }
     }

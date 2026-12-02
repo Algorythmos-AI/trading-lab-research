@@ -178,3 +178,45 @@ describe("the page", () => {
     expect(body).toContain("No position and no resting order");
   });
 });
+
+describe("Gap Hunter v2 (HYP-0076)", () => {
+  const v2Raw = {
+    heartbeat: { session: "2026-12-03", armed_at: "2026-12-03T11:50:00Z", rows_today: 40, ended: false },
+    v2: { minute: "07:46", qualifying: 4, candidates: [{ rank: 1, size: 0.5 }, { rank: 2, size: 1 }], entries: 0, day_block: null },
+    rules: [
+      { rule: "m1", why: "ok", trigger: 5.71, stop: 5.62 },
+      { rule: "m2", why: "veto_macd", trigger: null, stop: null },
+    ],
+    timeline: [{ t: "2026-12-03T11:50:00Z", event: "armed" }],
+  };
+
+  it("reads the scan and the m1 and m2 codes, and says them as states only", () => {
+    const l = readLive(v2Raw)!;
+    expect(l.v2).toEqual({ minute: "07:46", qualifying: 4, candidates: [{ rank: 1, size: 0.5 }, { rank: 2, size: 1 }], entries: 0, dayBlock: null });
+    expect(l.rules.map((r) => r.rule)).toEqual(["m1", "m2"]);
+    expect(ruleWords("ok", "m1").words).toBe("Trigger live");
+    expect(ruleWords("veto_macd", "m2").words).toBe("Held back");
+    expect(ruleWords("ok", "e1").words).toBe("Order ready");
+  });
+
+  it("names its second step the scan, not the pick", () => {
+    const rail = dayRail(readLive(v2Raw), (iso) => iso.slice(11, 16));
+    expect(rail.map((s) => s.label)).toEqual(["Armed", "Scan", "Order", "Fill", "Manage", "Close", "End"]);
+    expect(rail[1]?.state).toBe("done");
+  });
+
+  it("says it is scanning, and a day limit in words", () => {
+    const c = clockAt(new Date("2026-12-03T12:47:00Z"));
+    expect(hero(readLive(v2Raw), c).word).toBe("Scanning");
+    const blocked = readLive({ ...v2Raw, v2: { ...v2Raw.v2, day_block: "give_back" } })!;
+    expect(hero(blocked, c).line).toContain("gave back too much");
+  });
+
+  it("draws the scan panel", () => {
+    const doc = { schema: "stocksdelta/gap-hunter-live", schema_version: 1, run_id: "t", as_of: "2026-12-03T12:47:00Z", paper: true, gap_hunter: v2Raw } as unknown as GapHunterLive;
+    const html = renderToStaticMarkup(createElement(GapHunterBody, { s: null, now: new Date("2026-12-03T12:47:00Z"), live: { status: "ok", doc, source: "fixture" } }));
+    expect(html).toContain("Gap Hunter v2 (HYP-0076)");
+    expect(html).toContain("4 names qualified at 07:46 New York");
+    expect(html).toContain("Trigger live");
+  });
+});
