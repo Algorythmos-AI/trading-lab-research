@@ -242,3 +242,10 @@ DEC-0085's switch date. No result of this rule was seen.
 - **Journal fields for EXP-0059.** Whether the settled cash capped the size; the half sale's fill price and quantity;
   the broker's fill times on the entry and every exit; the slippage of each leg in cents and in R, the entry against the
   ask it was decided on and each sale against its decision bid.
+
+### 2026-12-02: amended by DEC-0088 before the first session
+
+DEC-0088 (proposed 2026-12-02; the owner accepts it by merging) amends "The rule (frozen)" before v2's first session.
+It adds four of the method's own rules: room to resistance, the leader check, half size for foreign listings, and fresh
+news before 09:30. It also records five execution choices. HYP-0076 keeps its id, and family S its total. No result of
+this rule was seen. Once DEC-0088 is accepted, "the rule" here means this record as amended by DEC-0088.
