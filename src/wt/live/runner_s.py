@@ -1529,13 +1529,16 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 news_down[0] = True
                 log("news_unreadable", day=day, error=e.__class__.__name__, arming=arming,
                     action="entries wait; read again each minute")
-                pager.fire(f"paper-s:news-down:{day.isoformat()}", "Gap Hunter v2: news unreadable, entries wait",
-                           "The news source could not be read, so every name would fail its buyout rule. New "
-                           "entries wait and the news is read again each minute; exits are managed as usual.", 4)
+                if role != "shadow":
+                    pager.fire(f"paper-s:news-down:{day.isoformat()}", "Gap Hunter v2: news unreadable, entries wait",
+                               "The news source could not be read, so every name would fail its buyout rule. New "
+                               "entries wait and the news is read again each minute until 10:00; exits are managed "
+                               "as usual.", 4)
             return False
-        if news_down[0]:
+        if news_down[0] or arming:                       # arming: a page left firing by an earlier start
+            if news_down[0]:
+                log("news_readable", day=day, action="entries on again")
             news_down[0] = False
-            log("news_readable", day=day, action="entries on again")
             pager.resolve(f"paper-s:news-down:{day.isoformat()}", "Gap Hunter v2: news readable again",
                           "The news source answered again; entries are back on.")
         return True
@@ -2943,9 +2946,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             # ---- entries ----
             if mom:
                 local = pd.Timestamp(now).tz_convert(ET)
-                if (news_down[0] and local.hour * 60 + local.minute < sl.MOM_FLAT_MIN
+                if (news_down[0] and plan is None and local.hour * 60 + local.minute < sl.MOM_FLAT_MIN
                         and (news_at[0] is None or (now - news_at[0]).total_seconds() >= 60)):
-                    news_probe(now)        # after the exits, while an entry is still possible: NEWS_PROBE_S once a minute
+                    news_probe(now)        # nothing held, an entry still possible: at most NEWS_PROBE_S once a minute
                 mom_entries(now)
             elif gap:
                 if watch:

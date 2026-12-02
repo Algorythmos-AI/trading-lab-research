@@ -541,6 +541,8 @@ class MomScanner:
         try:                                          # DEC-0088 choice e: the MACD seed; unread is no seed, no veto
             seed = tagged(self.rest.bars(new, "1Min", to_utc_iso(et(self.prev, MOM_PM_FROM)),
                                          to_utc_iso(et(self.prev, MOM_SEED_TO)), feed="sip", adjustment="split"))
+        except (ScanLate, TimeoutError):
+            raise                                     # out of time: nothing half-read is kept, read again next minute
         except Exception:  # noqa: BLE001
             seed = pd.DataFrame(columns=["symbol", "t", "c"])
         first = self.sessions[-(MOM_OFFERING_SESSIONS - 1)] if len(self.sessions) >= MOM_OFFERING_SESSIONS - 1 \
