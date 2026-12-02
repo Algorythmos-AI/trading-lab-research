@@ -67,7 +67,7 @@ class Session:
 
 
 class NoLimit:
-    def wait(self) -> None:
+    def wait(self, priority: bool = False, end: float | None = None) -> None:
         pass
 
 
@@ -179,3 +179,49 @@ def test_with_deadline_still_returns_a_result_and_raises_the_calls_error():
 
     with pytest.raises(TimeoutError, match="GET gave up"):
         runner_b.with_deadline(boom)
+
+
+def test_the_limiter_honours_the_callers_deadline_instead_of_sleeping(monkeypatch):
+    """Fix 5: a full window raises TimeoutError at once when the wait would pass the deadline (it used to sleep up
+    to a minute, holding a data worker and the scan's lock)."""
+    clock = Clock()
+    monkeypatch.setattr(alpaca.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(alpaca.time, "sleep", clock.sleep)
+    rl = alpaca.RateLimiter(3)
+    for _ in range(3):
+        rl.wait()
+    with pytest.raises(TimeoutError):
+        rl.wait(end=clock.now + 5.0)
+    assert clock.sleeps == []
+    rl.wait(end=clock.now + 120.0)                       # room enough: it waits for the window and goes
+    assert clock.sleeps and clock.sleeps[0] == pytest.approx(60.05)
+
+
+def test_the_reserve_is_kept_for_priority_reads(monkeypatch):
+    """Fix 5: ordinary calls (the scan) stop short of the reserve; a priority read (a stop's quote) still goes."""
+    clock = Clock()
+    monkeypatch.setattr(alpaca.time, "monotonic", clock.monotonic)
+    monkeypatch.setattr(alpaca.time, "sleep", clock.sleep)
+    rl = alpaca.RateLimiter(10, reserve=3)
+    for _ in range(7):
+        rl.wait()
+    with pytest.raises(TimeoutError):
+        rl.wait(end=clock.now + 1.0)                     # the scan is held at 7 ...
+    for _ in range(3):
+        rl.wait(priority=True, end=clock.now + 1.0)      # ... the stop's reads are not
+    assert clock.sleeps == [] and hasattr(rl, "lock")
+
+
+def test_get_passes_the_priority_lane_and_deadline_to_the_limiter(monkeypatch):
+    a, clock, _ = client(monkeypatch, Resp(200))
+    seen = []
+
+    class Rec:
+        def wait(self, priority=False, end=None):
+            seen.append((priority, end))
+    a.rl = Rec()
+    end = clock.now + 9.0
+    with alpaca.priority_calls(), call_deadline(end):
+        a.get(URL, PARAMS)
+    a.get(URL, PARAMS)
+    assert seen == [(True, end), (False, None)]
