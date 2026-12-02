@@ -119,3 +119,80 @@ def test_the_dashboard_view_says_where_each_trigger_stands(monkeypatch):
     assert status.stop_rule_view(rows, dt.datetime(2027, 1, 30, 15, 0, tzinfo=dt.UTC))["fired"] == "date"
     monkeypatch.setattr(stop_rule, "load", lambda strategy="B": None)
     assert status.stop_rule_view(rows, now) == {"present": False}
+
+
+# ---- sleeve S counts only the trial switched on, from its switch-on date (DEC-0066 note of 2026-12-02) -------------
+S_RULE = stop_rule.StopRule(decision="DEC-0066", cum_r_max_loss=-6.0, review_at_trades=30,
+                            stop_date=dt.date(2027, 3, 31), trial="HYP-0076", since=dt.date(2026, 12, 8))
+
+
+def s_closed(r: float, day: str, trial: str, i: int = 0) -> dict:
+    return {"event": "trade_closed", "trade_id": f"{day}-S-{trial}-{i}", "day": day, "trial": trial, "R": r,
+            "origin": "entry", "exit_price_estimated": False}
+
+
+def test_earlier_trials_losses_do_not_count_under_a_scope():
+    earlier = [s_closed(-2.0, "2026-11-24", "HYP-0071"), s_closed(-2.0, "2026-11-26", "HYP-0072"),
+               s_closed(-2.0, "2026-11-28", "HYP-0072", 1), s_closed(-2.0, "2026-11-20", "HYP-0070")]
+    assert stop_rule.rs_of(earlier, S_RULE) == []
+    assert stop_rule.evaluate(S_RULE, earlier, dt.date(2026, 12, 9)) is None
+    unscoped = stop_rule.StopRule("DEC-0066", -6.0, 30, dt.date(2027, 3, 31))
+    fired = stop_rule.evaluate(unscoped, earlier, dt.date(2026, 12, 9))          # pooled, the same rows latch
+    assert fired is not None and fired.kind == "cum_r"
+
+
+def test_the_scoped_trials_losses_count_from_its_date_only():
+    rows = [s_closed(-2.0, "2026-12-05", "HYP-0076"),                          # before the switch-on date: out
+            s_closed(-1.0, "2026-12-08", "HYP-0072"),                          # another trial on the date: out
+            *[s_closed(-2.0, f"2026-12-{d:02d}", "HYP-0076") for d in (8, 9)],
+            {"event": "trade_closed", "trade_id": "no-trial", "day": "2026-12-10", "R": -3.0, "origin": "entry"}]
+    assert stop_rule.rs_of(rows, S_RULE) == [-2.0, -2.0]
+    assert stop_rule.evaluate(S_RULE, rows, dt.date(2026, 12, 11)) is None
+    more = [*rows, s_closed(-2.0, "2026-12-11", "HYP-0076")]
+    fired = stop_rule.evaluate(S_RULE, more, dt.date(2026, 12, 12))
+    assert fired is not None and fired.kind == "cum_r" and "over 3 trades" in fired.detail
+
+
+def test_the_review_counts_only_the_scoped_trials_trades():
+    old = [s_closed(-0.4, f"2026-11-{d:02d}", "HYP-0072") for d in range(1, 30)]          # 29 earlier losers
+    v2 = [s_closed(-0.4 if i % 2 else 0.1, f"2026-12-{8 + i // 6:02d}", "HYP-0076", i) for i in range(1, 30)]
+    assert stop_rule.evaluate(S_RULE, old + v2, dt.date(2027, 1, 5)) is None        # 29 v2 trades: no review yet
+    line = stop_rule.state_line(S_RULE, old + v2, dt.date(2027, 1, 5))
+    assert line.startswith("- Stop rule (DEC-0066, HYP-0076 since 2026-12-08): cumulative")
+    assert "29 of 30 trades to the review" in line
+    v2.append(s_closed(-0.4, "2026-12-20", "HYP-0076", 30))
+    fired = stop_rule.evaluate(S_RULE, old + v2, dt.date(2027, 1, 5))
+    assert fired is not None and fired.kind == "review" and fired.detail.startswith("30 trades")
+
+
+def test_without_a_scope_every_trial_counts_as_before(tmp_path):
+    cfg = tmp_path / "risk.yaml"
+    cfg.write_text("S:\n  stop_rule: {decision: DEC-0066, cum_r_max_loss: -6.0, review_at_trades: 30, "
+                   "stop_date: 2027-03-31}\n")
+    rule = stop_rule.load("S", cfg)
+    assert rule is not None and rule.trial is None and rule.since is None
+    rows = [s_closed(-1.0, "2026-11-26", "HYP-0072"), s_closed(-1.0, "2026-12-09", "HYP-0076"),
+            {"event": "trade_closed", "trade_id": "t", "day": "2026-11-01", "R": -1.0}]
+    assert stop_rule.rs_of(rows, rule) == stop_rule.rs_of(rows) == [-1.0, -1.0, -1.0]
+    assert stop_rule.state_line(rule, rows, dt.date(2026, 12, 9)).startswith("- Stop rule (DEC-0066): cumulative")
+
+
+def test_a_scope_is_read_from_the_config_and_needs_both_a_trial_and_a_date(tmp_path):
+    cfg = tmp_path / "risk.yaml"
+    base = "S:\n  stop_rule: {decision: DEC-0066, cum_r_max_loss: -6.0, review_at_trades: 30, stop_date: 2027-03-31"
+    cfg.write_text(base + ", counts: {trial: HYP-0076, since: 2026-12-08}}\n")
+    assert stop_rule.load("S", cfg) == S_RULE
+    for bad in ("{trial: HYP-0076}", "{since: 2026-12-08}", "HYP-0076", "{trial: v2, since: 2026-12-08}"):
+        cfg.write_text(base + f", counts: {bad}}}\n")
+        with pytest.raises(ValueError, match="stop_rule.counts"):
+            stop_rule.load("S", cfg)
+
+
+def test_the_shipped_config_scopes_sleeve_s_once_gap_hunter_v2_is_switched_on():
+    """The owner's decision of 2026-12-02 (DEC-0066 note): with HYP-0076 switched on, S.stop_rule.counts names it
+    and its switch-on date, in the same change, so the earlier trials' trades never latch it."""
+    s = yaml.safe_load((ROOT / "config/risk.yaml").read_text())["S"]
+    rule = stop_rule.load("S")
+    assert rule is not None and rule.cum_r_max_loss == -6.0 and rule.review_at_trades == 30
+    if "HYP-0076" in s.get("switched_on", []):
+        assert rule.trial == "HYP-0076" and rule.since is not None
