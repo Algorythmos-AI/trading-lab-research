@@ -23,13 +23,13 @@ The table between the markers is generated from `JOBS`. If you change the schedu
 | Unit | When | Runs | `MODE` | Gated | Desk | What it does |
 |---|---|---|---|---|---|---|
 | `wt-routine` | Mon..Fri 07:30 New York | `python scripts/premarket_routine.py` | backtest | yes | stocks | SPEC-0001 pre-market dry run; waits in-process until 07:55 ET |
-| `wt-paper-s` | Mon..Fri 08:30 New York | `python -c from wt.live.runner_s import run; run()` | paper | yes | stocks | Sleeve S paper session (stock desk); scans from the open, flat by the close |
+| `wt-paper-s` | Mon..Fri 06:50 New York | `python -c from wt.live.runner_s import run; run()` | paper | yes | stocks | Sleeve S paper session (stock desk); from 07:00 New York (v2), flat by the close |
 | `wt-forward` | Mon..Fri 12:40 New York | `python scripts/forward_test.py` | backtest | yes | stocks | Nightly forward test of the frozen candidates, 20 min after the close |
 | `wt-weekly` | Fri 20:00 New York | `python scripts/weekly_scorecard.py` | backtest | yes | stocks | Weekly scorecard after Friday's forward test (waits for the forward lock) |
 | `wt-dashboard` | Mon..Fri 07..17:03/5:00 America/New_York; *:03/15:00 UTC | `python -m wt.ops.publish` | backtest | no | stocks | Collect status, sanitize, publish to the dashboard: every 5 minutes in the US session, every 15 otherwise |
 | `wt-paper-o` | Mon..Fri 09:00 New York | `python -m wt.live.runner_o` | paper | yes | options | Options clone paper session; arms 09:25 ET, flat by 15:10, ends after the close |
 | `wt-options-live` | Mon..Fri 09..16:04/5:00 America/New_York; *:04/15:00 UTC | `python -m wt.options.live` | backtest | no | stocks | Publish the options paper account's open positions, read only: every 5 minutes in the US session, every 15 otherwise |
-| `wt-gap-hunter-publish` | Mon..Fri 08:30/1:30 America/New_York; Mon..Fri 09..15:00/1:30 America/New_York; Mon..Fri 16:00..15:30 America/New_York; *:05/15:30 UTC | `python -m wt.ops.gap_live` | backtest | no | stocks | Publish Gap Hunter's live state: every minute in the US session, every 15 otherwise |
+| `wt-gap-hunter-publish` | Mon..Fri 06:50/1:30 America/New_York; Mon..Fri 07..15:00/1:30 America/New_York; Mon..Fri 16:00..15:30 America/New_York; *:05/15:30 UTC | `python -m wt.ops.gap_live` | backtest | no | stocks | Publish Gap Hunter's live state: every minute in the US session, every 15 otherwise |
 | `wt-deploy-notify` | *:20/30:00 UTC | `python -m wt.ops.deploy ready` | backtest | no | stocks | Tell the owner when a deploy is ready (main ahead, green, gate open); it never deploys |
 | `wt-deploy-auto` | *:35:00 UTC | `python -m wt.ops.deploy auto` | backtest | no | stocks | Deploy the tip of main when the owner's own deploy would be accepted; dry without var/deploy/AUTO_ON |
 | `wt-pipeline-check` | Mon..Fri 08:55:00 America/New_York; Mon..Fri 18:30:00 America/New_York | `python -m wt.options.pipeline_check` | backtest | no | options | Verify the radar, the options edition and its focus names against the tape: before the open and after the evening edition |
@@ -39,6 +39,7 @@ The table between the markers is generated from `JOBS`. If you change the schedu
 | `wt-lab-tape` | Mon..Fri 09:15 New York | `python -m wt.lab.recorder` | backtest | no | options | Options lab tape: the focus names' option and stock quotes to the close, then prints and the upload |
 | `wt-lab-archive-check` | Sat 11:00 New York | `python -m wt.lab.archive check` | backtest | no | options | Options lab: re-download random archived tape parts and compare their sha256 |
 | `wt-econ-calendar` | Fri 21:30 New York | `python -m wt.ops.econ_calendar` | backtest | no | stocks | Read the economic release calendar (FRED, Fed, BLS, BEA) for the Calendar page and publish it |
+| `wt-universe-refresh` | Sat 10:00 New York | `python -c from wt.data.universe import main; main(['--assets-only']); from wt.data.edgar import build; build()` | backtest | no | stocks | Weekly refresh of the asset list and the EDGAR share counts (DEC-0085) |
 | `wt-news-archive` | Mon..Fri 20:45 New York | `python scripts/news_archive.py --catch-up 30 --publish` | backtest | no | stocks | Archive the finished days of Alpaca's news items and push them to the private archive repository |
 <!-- jobs:end -->
 

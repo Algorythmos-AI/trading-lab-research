@@ -68,7 +68,7 @@ def test_et_timers_keep_new_york_wall_time_across_dst(day):
     before = dt.datetime.combine(day - dt.timedelta(days=3), dt.time(12), tzinfo=NEW_YORK)   # the Friday before
     fires = JOBS["paper-s"].fires_et(before, days=4)
     monday = next(t for t in fires if t.date() == day)
-    assert (monday.hour, monday.minute) == (8, 30) and monday.tzinfo == NEW_YORK
+    assert (monday.hour, monday.minute) == (6, 50) and monday.tzinfo == NEW_YORK
     assert all(t.weekday() < 5 for t in fires)                    # never on the weekend the clocks change
 
 
@@ -85,13 +85,13 @@ def test_paper_s_unit(tmp_path):
     for line in ("Type=exec", "User=wt", "Wants=wt-secrets.service network-online.target time-sync.target",
                  "After=wt-secrets.service network-online.target time-sync.target", "OnFailure=wt-alert@%n.service",
                  "EnvironmentFile=/run/wt-secrets/env", "Environment=WT_HOST=systemd", "Restart=on-failure",
-                 "RestartSec=60", "RestartPreventExitStatus=124", "RuntimeMaxSec=36000", "KillMode=mixed",
+                 "RestartSec=60", "RestartPreventExitStatus=124", "RuntimeMaxSec=39600", "KillMode=mixed",
                  "TimeoutStopSec=60", "OOMScoreAdjust=-500", "LimitCORE=0",
                  "ExecStart=/home/wt/trading/.venv/bin/python -m wt.ops.jobs run paper-s"):
         assert line in svc.splitlines(), line
     assert "Requires=" not in svc                                  # a secrets restart must not restart paper-s
     assert svc.index("StartLimitIntervalSec") < svc.index("[Service]")   # StartLimit* belong in [Unit]
-    assert "OnCalendar=Mon..Fri 08:30 America/New_York" in units.timer(JOBS["paper-s"])
+    assert "OnCalendar=Mon..Fri 06:50 America/New_York" in units.timer(JOBS["paper-s"])
     assert "Persistent=false" in units.timer(JOBS["paper-s"])
 
 

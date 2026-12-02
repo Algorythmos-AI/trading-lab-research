@@ -1,5 +1,5 @@
 """Gap Hunter's own document every minute in session (DEC-0078, wt.ops.gap_live): the same block as the snapshot's,
-cleaned by the same allow-list, sent on the minute only from 08:30 to close + 15, and never a page for one blip."""
+cleaned by the same allow-list, sent on the minute only from 06:50 to close + 15, and never a page for one blip."""
 from __future__ import annotations
 
 import datetime as dt
@@ -69,13 +69,13 @@ def test_a_document_that_is_not_paper_or_names_another_schema_is_refused() -> No
 
 
 @pytest.mark.parametrize(("at", "session", "want"), [
-    (ny(8, 29), FULL, False), (ny(8, 30), FULL, True), (ny(12, 1), FULL, True), (ny(16, 15), FULL, True),
+    (ny(6, 49), FULL, False), (ny(6, 50), FULL, True), (ny(8, 30), FULL, True), (ny(12, 1), FULL, True), (ny(16, 15), FULL, True),
     (ny(16, 16), FULL, False), (ny(16, 20), FULL, True),                       # :20 is on the 15-minute rhythm
     (ny(13, 15, HALF[0].date()), HALF, True), (ny(13, 16, HALF[0].date()), HALF, False),
     (ny(14, 1, HALF[0].date()), HALF, False), (ny(14, 5, HALF[0].date()), HALF, True),
     (ny(10, 1, dt.date(2026, 11, 26)), None, False), (ny(10, 50, dt.date(2026, 11, 26)), None, True),
 ])
-def test_it_sends_every_minute_from_0830_to_close_plus_15_and_on_the_slow_rhythm_otherwise(at, session, want) -> None:
+def test_it_sends_every_minute_from_0650_to_close_plus_15_and_on_the_slow_rhythm_otherwise(at, session, want) -> None:
     assert gap_live.due(at, session) is want
 
 

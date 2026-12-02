@@ -5,11 +5,11 @@ Gap Hunter's page shows what the robot is doing within a minute. The stocks snap
 
 | What | Where | When |
 |---|---|---|
-| `wt-gap-hunter-publish.timer` → `python -m wt.ops.gap_live` | the VM | every minute 08:30 to 16:15 New York on weekdays, and every 15 minutes at any hour |
+| `wt-gap-hunter-publish.timer` → `python -m wt.ops.gap_live` | the VM | every minute 06:50 to 16:15 New York on weekdays, and every 15 minutes at any hour |
 | `stocksdelta/gap-hunter-live` v1 | the site, `gap-hunter-live/latest.json` | latest only |
 | outbox | `var/gap_hunter_live/document.json` | each run |
 
-- **When it sends.** On a minute only from 08:30 New York to the day's close plus 15 minutes, by the market calendar
+- **When it sends.** On a minute only from 06:50 New York to the day's close plus 15 minutes, by the market calendar
   (13:15 on a half day). Outside that it sends on the 15-minute rhythm only. The day's session is read once a day and
   kept in `var/gap_hunter_live/session.json`; a calendar that cannot be read falls back to weekdays and is asked again
   next run.

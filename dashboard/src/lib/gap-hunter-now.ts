@@ -268,14 +268,14 @@ export interface Clock {
   minute: number;
   open: number | null;
   close: number | null;
-  /** 08:30 New York to the close + 15: the minutes the host publishes this block every minute. */
+  /** 06:50 New York to the close + 15: the minutes the host publishes this block every minute. */
   inWindow: boolean;
 }
 
 export function clockAt(now: Date): Clock {
   const { day: today, minute } = nyNow(now);
   const s = sessionOf(today);
-  const inWindow = s.open !== null && s.close !== null && minute >= 8 * 60 + 30 && minute <= s.close + 15;
+  const inWindow = s.open !== null && s.close !== null && minute >= 6 * 60 + 50 && minute <= s.close + 15;
   return { today, minute, open: s.open, close: s.close, inWindow };
 }
 
