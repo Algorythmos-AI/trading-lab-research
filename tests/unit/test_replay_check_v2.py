@@ -85,8 +85,8 @@ class FakeReal:
         return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["symbol", "t", "v"])
 
     def news(self, symbols: list[str], start: str, end: str) -> list[dict[str, Any]]:
-        self.calls["news"] += 1
-        return []
+        self.calls["news"] += 1                          # one fresh item a name: DEC-0088 rule d is met
+        return [{"symbols": [x], "headline": "update", "created_at": ny(PREV, "18:00").isoformat()} for x in symbols]
 
     def get(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
         assert url.endswith("/v2/stocks/quotes") and params["feed"] == "sip" and params["limit"] == 1
@@ -183,7 +183,9 @@ def test_one_day_counts_qualified_top_three_and_trigger(rc: Any, tmp_path: Path,
     assert real.calls["quotes"] == tally["quote_requests"] > 0
     assert res["quotes_fetched"] == real.calls["quotes"]
     # the day context (daily bars and 20 prior pre-markets) is read once, not again in the second pass
-    assert real.calls["1Day"] == 2 and real.calls["1Min"] == 20 + 1
+    # (1Day, raw and split each: the day context, the leader's own context read, and the session's split factors;
+    # 1Min: each of the two context reads takes 20 prior pre-markets and the previous session's MACD seed; DEC-0088)
+    assert real.calls["1Day"] == 6 and real.calls["1Min"] == 2 * (20 + 1) + 1
 
     text = json.dumps(res)
     for s in ("AAA", "BBB", "CCC", POISON):
@@ -223,8 +225,11 @@ def test_the_summary_deletes_the_scratch_cache(rc: Any, tmp_path: Path) -> None:
 
 def test_the_trigger_reads_the_minute_bar_as_the_live_price(rc: Any) -> None:
     b = today_bars()["AAA"]
-    tape = rc.DayTape(bars={"AAA": b})
+    prior = pd.DataFrame({"t": [ny(PREV, "00:00")], "o": 3.8, "h": 3.8, "l": 3.8, "c": 3.8, "v": 1e5})
+    daily = {"AAA": prior}                                    # one prior session, its high under the entry: blue sky
+    tape = rc.DayTape(bars={"AAA": b}, daily=daily)
     assert rc.trigger_why("m1", "AAA", 7 * 60 + 46, DAY, tape) == "ok"           # bar 07:46 reaches 5.71
-    tape = rc.DayTape(bars={"AAA": b[b.t < ny(DAY, "07:46")]})
+    tape = rc.DayTape(bars={"AAA": b[b.t < ny(DAY, "07:46")]}, daily=daily)
     assert rc.trigger_why("m1", "AAA", 7 * 60 + 46, DAY, tape) == "waiting"      # no print over it: still waiting
     assert rc.trigger_why("m1", "AAA", 7 * 60, DAY, tape) == "no_bars"
+    assert rc.trigger_why("m1", "AAA", 7 * 60 + 46, DAY, rc.DayTape(bars={"AAA": b})) == "room_unknown"   # no daily read

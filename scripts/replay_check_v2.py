@@ -146,9 +146,17 @@ class V2:
         return tuple(sl.MOM_CODES)
 
     @staticmethod
-    def signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int]) -> Any:
+    def signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int],
+               daily: Any = None) -> Any:
         from wt.live import setups_live as sl
-        return sl.mom_signal(code, bars, price, now_min_s)
+        return sl.mom_signal(code, bars, price, now_min_s, daily=daily)
+
+    @staticmethod
+    def daily(daily_bars: pd.DataFrame | None, day: dt.date) -> Any:
+        """DEC-0088 rule a's daily reading, as the live scanner builds it (scan_s.daily_room) from the tape's daily
+        bars before `day`. They are the recorded raw bars: no split adjustment (an approximation on a split name)."""
+        from wt.live import scan_s
+        return scan_s.daily_room(daily_bars, day)
 
     @staticmethod
     def prefilter_code(snap: Any, day: dt.date, prev: dt.date) -> str:
@@ -450,7 +458,8 @@ def trigger_why(code: str, sym: str, t: int, day: dt.date, tape: DayTape) -> str
     b = tape.closed_bars(sym, et(day, "04:00"), now)
     if not len(b):
         return "no_bars"
-    first = V2.signal(code, b, None, (t, SETTLE_S))
+    daily = V2.daily(tape.daily.get(sym), day)
+    first = V2.signal(code, b, None, (t, SETTLE_S), daily)
     if first.why != "no_price" or first.trigger is None:
         return str(first.why)
     full = tape.bars.get(sym)
@@ -459,7 +468,7 @@ def trigger_why(code: str, sym: str, t: int, day: dt.date, tape: DayTape) -> str
         price = max(float(first.trigger), float(cur.o.iloc[0]))
     else:
         price = float(b.c.iloc[-1])
-    return str(V2.signal(code, b, price, (t, SETTLE_S)).why)
+    return str(V2.signal(code, b, price, (t, SETTLE_S), daily).why)
 
 
 # ---- the summary ---------------------------------------------------------------------------------------------------

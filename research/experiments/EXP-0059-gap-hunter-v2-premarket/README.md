@@ -1,6 +1,6 @@
 # EXP-0059: Gap Hunter v2, the pre-market momentum rule
 
-The forward paper experiment for HYP-0076, under DEC-0086. Its configuration is frozen in `config.yaml`.
+The forward paper experiment for HYP-0076, under DEC-0086 as amended by DEC-0088 before the first session. Its configuration is frozen in `config.yaml`.
 
 - **Runs:** in `wt.live.runner_s` (job `paper-s`) on the host, from 07:00 New York time.
 - **First session:** the first one after both of these:

@@ -32,7 +32,8 @@ def path(bar_t: pd.Timestamp, o: float, h: float, low: float, c: float) -> list[
     return [(bar_t + pd.Timedelta(seconds=5 * k), p) for k, p in enumerate(px)]
 
 
-def tape_of(rows_from: dict[str, list[tuple]], spread: float = 0.02, start: str = "07:00") -> Tape:
+def tape_of(rows_from: dict[str, list[tuple]], spread: float = 0.02, start: str = "07:00",
+            daily_high: float = 4.01) -> Tape:
     """Today's bars: the flat pre-market, then `rows_from` rows from `start`, then flat to 10:30 at the last price."""
     (sym, rows), = rows_from.items()
     lead = PRE + [(4.95, 4.97, 4.93, 4.95, 1_000)] * ((pd.Timestamp(f"2024-01-01 {start}") -
@@ -45,13 +46,25 @@ def tape_of(rows_from: dict[str, list[tuple]], spread: float = 0.02, start: str 
     trades = [x for r in today.itertuples() for x in path(r.t, r.o, r.h, r.l, r.c)]
     tr = pd.DataFrame(trades, columns=["t", "p"])
     q = pd.DataFrame({"t": tr.t, "bp": tr.p - spread / 2, "ap": tr.p + spread / 2})
-    return Tape({sym: pd.concat([prev, today], ignore_index=True)}, {sym: q}, trades={sym: tr})
+    news = [{"created_at": pd.Timestamp(f"{PREV} 18:00", tz="America/New_York").tz_convert("UTC").isoformat(),
+             "symbols": [sym], "headline": "Company provides a business update"}]    # fresh news (DEC-0088 rule d)
+    return Tape({sym: pd.concat([prev, today], ignore_index=True)}, {sym: q}, trades={sym: tr}, news=news,
+                daily={sym: daily_of(daily_high)})
+
+
+def daily_of(high: float = 4.01) -> pd.DataFrame:
+    """260 prior sessions flat at 4.00 (the previous close), highs at `high`: blue sky over the v2 entries by default."""
+    days = pd.bdate_range(end=str(PREV), periods=260)
+    t = [pd.Timestamp(f"{d.date()} 00:00", tz="America/New_York").tz_convert("UTC") for d in days]
+    return pd.DataFrame({"t": t, "o": 4.0, "h": high, "l": 3.99, "c": 4.0, "v": 1_000_000.0})
 
 
 @pytest.fixture
 def v2(env, monkeypatch):  # noqa: F811
-    """HYP-0076 switched on, a universe of one name with a 4M float and no SEC filer number, no news."""
+    """HYP-0076 switched on, a universe of one name with a 4M float and no SEC filer number, not foreign; the tape has
+    one fresh news item the evening before."""
     monkeypatch.setattr(runner_s, "switched_on", lambda: frozenset({"HYP-0076"}))
+    monkeypatch.setattr(runner_s, "mom_foreign", lambda: frozenset())
     monkeypatch.setattr(runner_s, "mom_inputs", lambda: (["ABC"], lambda s, d, f: 4_000_000.0, lambda s: None))
     return env
 
@@ -176,13 +189,13 @@ def test_the_give_back_stop(v2):
 
 
 def test_the_settled_cash_cap(v2):
-    va = VirtualAccount(settled_cash=100.0)
+    va = VirtualAccount(settled_cash=40.0)                                  # under the 1%-risk size of about 10
     runner_s.VA_PATH.parent.mkdir(parents=True, exist_ok=True)
     va.save(runner_s.VA_PATH)
     b = session(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}))
     rows = journal(v2)
     placed = one(rows, "entry_placed")
-    assert placed["qty"] == int(100.0 // placed["limit"])                   # under the 1%-risk size of 27
+    assert placed["qty"] == int(40.0 // placed["limit"])
     assert placed["qty"] < sl.mom_shares(600.0, 0.5, 5.71, 5.62, placed["limit"], 600.0, 600, 600.0)
     assert placed["cash_capped"] is True
     flat_and_watched(b, rows)
@@ -676,3 +689,17 @@ def test_review_a_stalled_news_read_at_arming_gives_up_in_seconds(v2, monkeypatc
     inputs = one(rows, "mom_inputs")
     assert inputs["news"] is False and inputs["missing"] == ["news"]                # given up at its short deadline
     assert real_time.monotonic() - t0 < 20
+def test_no_entry_under_a_prior_daily_high(v2):
+    b = session(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}, daily_high=5.80))
+    rows = journal(v2)
+    assert not events(rows, "entry_placed") and not b.orders                 # DEC-0088 rule a, on the daily chart
+    assert any(c.get("m1", {}).get("why") == "no_room" for r in events(rows, "mom_scan") for c in r["candidates"])
+
+
+def test_foreign_classification_reuses_the_first_read_and_never_turns_unknown_into_domestic(monkeypatch, tmp_path):
+    from wt.data import universe as uni
+    monkeypatch.setattr(uni, "ASSETS", tmp_path / "missing.parquet")
+    monkeypatch.setattr(runner_s, "_MOM_FOREIGN", [frozenset({"F"})])
+    assert runner_s.mom_foreign() == frozenset({"F"})                       # the classification of the first read
+    monkeypatch.setattr(runner_s, "_MOM_FOREIGN", [None])
+    assert runner_s.mom_foreign() is None                                   # unreadable: unknown, sized as foreign
