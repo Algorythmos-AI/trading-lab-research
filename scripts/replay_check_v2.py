@@ -566,6 +566,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--date", default=None)
     r.add_argument("--live-check", default=None, metavar="DATE")
     r.add_argument("--per-minute", type=int, default=900)
+    r.add_argument("--shard", default=None, help="k/n: run the k-th of n contiguous slices of the days (0-based)")
     r.add_argument("--any-input", action="store_true", help="accept a trades file other than the frozen one")
     s = sub.add_parser("summary")
     s.add_argument("--out", type=Path, required=True)
@@ -625,6 +626,10 @@ def main(argv: list[str] | None = None) -> int:
     not_session = [d for d in todo if d not in sessions]
     excluded["not_a_session"] += sum(1 for d in not_session for x in by_day.get(d, []) if window(x) in ("in", "late"))
     todo = [d for d in todo if d in sessions and not (out / "days" / f"{d}.json").exists()]
+    if args.shard:
+        k, n = (int(v) for v in args.shard.split("/"))
+        size = -(-len(todo) // n)
+        todo = todo[k * size:(k + 1) * size]                      # contiguous: each shard reads only its own range
     if args.days is not None:
         todo = todo[:args.days]
     (out / "excluded.json").write_text(json.dumps(dict(excluded), sort_keys=True))
