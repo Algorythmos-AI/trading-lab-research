@@ -295,6 +295,10 @@ site(f"{RS}::_session.book::'paper-s:position' | 'Gap Hunter closed its trade'",
      {"r_mult": T, "estimated": True})                                   # R goes through page.ratio: "?R" for junk
 site(f"{RS}::_session.manage::'paper-s:data-timeout' | 'Gap Hunter has no quotes for an open position'", {})
 site(f"{RS}::_session.on_entry::'paper-s:position' | 'Gap Hunter is in a trade'", {})
+# Gap Hunter v2 (HYP-0076): its entry's clock check and its watched position's quote outage, as the others word them
+site(f"{RS}::_session.mom_place::'paper-s:clock-skew' | 'Sleeve S clock check: ok'", {})
+site(f"{RS}::_session.mom_place::'paper-s:clock-skew' | 'Sleeve S skipped an entry: clock check failed'", {"skew": N})
+site(f"{RS}::_session.mom_manage::'paper-s:data-timeout' | 'Gap Hunter has no quotes for an open position'", {})
 site(f"{RS}::_session::'paper-s:entries-off' | 'Gap Hunter armed with new entries off'", {"off": [T, T]})
 site(f"{RS}::_session::'paper-s:loop-error' | 'Gap Hunter\'s poll keeps failing'", {"loop_errs": [T]})
 site("src/wt/ops/gap_watch.py::run::f'{f.key}:{day}' | f.title", lambda *_: drive_gap_watch())

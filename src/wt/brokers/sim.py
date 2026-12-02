@@ -18,7 +18,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable
 
-from wt.brokers.base import Broker, BrokerClock, DuplicateOrder, TransportError
+from wt.brokers.base import Broker, BrokerClock, BrokerRejected, DuplicateOrder, TransportError
 from wt.core.types import AccountState, Order, OrderStatus, Position
 
 
@@ -53,6 +53,8 @@ class SimBroker(Broker):
         if self.fail_next_place:
             self.fail_next_place = False
             raise TimeoutError("simulated submit timeout (never reached the broker)")
+        if order.extended_hours and (order.type != "limit" or order.tif not in ("day", "gtc")):
+            raise BrokerRejected("extended hours take a limit order with tif day or gtc")    # as the broker refuses it
         if order.client_order_id in self.orders:
             raise DuplicateOrder(f"client_order_id {order.client_order_id} already exists")
         o = copy.copy(order)

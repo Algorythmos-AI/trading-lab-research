@@ -19,9 +19,9 @@
       "unit": "wt-paper-s",
       "desk": "stocks",
       "trading": true,
-      "what": "Sleeve S paper session (stock desk); scans from the open, flat by the close",
-      "cadence": "Mon-Fri 08:30 New York",
-      "et": "Mon..Fri 08:30",
+      "what": "Sleeve S paper session (stock desk); from 07:00 New York (v2), flat by the close",
+      "cadence": "Mon-Fri 06:50 New York",
+      "et": "Mon..Fri 06:50",
       "calendars": [],
       "deadline_min": null,
       "status": "active",
@@ -107,8 +107,8 @@
       "cadence": "every 1 min in the US session, 15 otherwise",
       "et": null,
       "calendars": [
-        "Mon..Fri 08:30/1:30 America/New_York",
-        "Mon..Fri 09..15:00/1:30 America/New_York",
+        "Mon..Fri 06:50/1:30 America/New_York",
+        "Mon..Fri 07..15:00/1:30 America/New_York",
         "Mon..Fri 16:00..15:30 America/New_York",
         "*:05/15:30 UTC"
       ],
@@ -237,6 +237,19 @@
       "et": "Fri 21:30",
       "calendars": [],
       "deadline_min": 10,
+      "status": "active",
+      "record": null
+    },
+    {
+      "name": "universe-refresh",
+      "unit": "wt-universe-refresh",
+      "desk": "stocks",
+      "trading": false,
+      "what": "Weekly refresh of the asset list and the EDGAR share counts (DEC-0085)",
+      "cadence": "Sat 10:00 New York",
+      "et": "Sat 10:00",
+      "calendars": [],
+      "deadline_min": 60,
       "status": "active",
       "record": null
     },

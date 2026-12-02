@@ -10,7 +10,11 @@ import { logEvent } from "./log";
 
 export const REPOS_ORG = "Algorythmos-AI";
 const API = "https://api.github.com";
-const TIMEOUT_MS = 3_000;
+/**
+ * One page of the org's repositories is about 200 KB. From a fresh instance in syd1 the first read took longer than
+ * 3 s (seen 2026-12-02), so the page said "could not be read"; 8 s leaves room and still bounds the render.
+ */
+const TIMEOUT_MS = 8_000;
 /** How long one read is shared on this instance. */
 export const REPOS_TTL_MS = 10 * 60_000;
 const MAX_PAGES = 5;

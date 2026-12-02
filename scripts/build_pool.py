@@ -27,7 +27,7 @@ from wt.core.config import DATA_DIR  # noqa: E402
 from wt.data.alpaca import AlpacaREST, sip_safe_end  # noqa: E402
 from wt.data.corpactions import FACTORS, SplitFactors, factor_series  # noqa: E402
 from wt.data.edgar import SharesOutstanding  # noqa: E402
-from wt.data.universe import ASSETS, TailMeta, load_daily, load_daily_symbols  # noqa: E402
+from wt.data.universe import ASSETS, TailMeta, load_daily, load_daily_symbols, stock_universe  # noqa: E402
 from wt.scanner.features import PMCache, last_quotes  # noqa: E402
 from wt.ops.safeio import atomic_replace  # noqa: E402
 from wt.scanner.pool import (POOL_DIR, SPLIT_CHECK_HI, SPLIT_CHECK_LO, DailyIndex, PoolConfig,  # noqa: E402
@@ -155,8 +155,8 @@ def baseline_nonspread_pass(c: pd.DataFrame) -> pd.Series:
 
 
 def universe_symbols() -> set[str]:
-    assets = pd.read_parquet(ASSETS)
-    return set(assets[~assets.is_fund_like & ~assets.has_dot].symbol)
+    """The listed common stocks the pool scans: the shared definition (wt.data.universe.stock_universe, DEC-0085)."""
+    return stock_universe(pd.read_parquet(ASSETS))
 
 
 class ScanFailed(RuntimeError):
@@ -213,7 +213,7 @@ def main(start: str, end: str, per_minute: int, limit_days: int | None, min_free
     raw = load_daily()
     daily = DailyIndex(raw)
     splits = SplitStore(a, raw)
-    cache, shares, cfg = PMCache(), SharesOutstanding(), PoolConfig()
+    cache, shares, cfg = PMCache(), SharesOutstanding(split_factors=lambda: splits.sf), PoolConfig()   # DEC-0085
     todo = [d for d in sessions if s <= d <= e and not (POOL_DIR / f"{d}.parquet").exists()]
     if limit_days:
         todo = todo[:limit_days]

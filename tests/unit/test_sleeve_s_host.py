@@ -31,9 +31,10 @@ LIVE = Path("/home/wt/trading")
 
 # ---- the job and its unit -----------------------------------------------------------------------------------------------
 
-# The unit as it was rendered on origin/integration before DEC-0069 (a4460834): sha256 c8dccfc0... and 026939e7...
+# The unit as it was rendered on origin/integration before DEC-0069 (a4460834), changed on purpose once since: the
+# 06:50 New York start and 11 h runtime for Gap Hunter v2 (DEC-0086). sha256 8e12c480... and ece06cb3...
 PAPER_S_SERVICE = """[Unit]
-Description=Trading Lab paper-s: Sleeve S paper session (stock desk); scans from the open, flat by the close
+Description=Trading Lab paper-s: Sleeve S paper session (stock desk); from 07:00 New York (v2), flat by the close
 Wants=wt-secrets.service network-online.target time-sync.target
 After=wt-secrets.service network-online.target time-sync.target
 OnFailure=wt-alert@%n.service
@@ -55,7 +56,7 @@ ExecStart=/home/wt/trading/.venv/bin/python -m wt.ops.jobs run paper-s
 Restart=on-failure
 RestartSec=60
 RestartPreventExitStatus=124
-RuntimeMaxSec=36000
+RuntimeMaxSec=39600
 KillMode=mixed
 TimeoutStopSec=60
 LimitCORE=0
@@ -68,7 +69,7 @@ PAPER_S_TIMER = """[Unit]
 Description=Start Trading Lab paper-s
 
 [Timer]
-OnCalendar=Mon..Fri 08:30 America/New_York
+OnCalendar=Mon..Fri 06:50 America/New_York
 AccuracySec=1s
 Persistent=false
 Unit=wt-paper-s.service
@@ -83,9 +84,9 @@ def test_the_paper_s_unit_is_byte_for_byte_what_it_was_before_the_qqq_job_left()
     rendered = units.render_all(LIVE)
     svc, timer = rendered["wt-paper-s.service"], rendered["wt-paper-s.timer"]
     assert svc == PAPER_S_SERVICE and timer == PAPER_S_TIMER
-    assert hashlib.sha256(svc.encode()).hexdigest() == "c8dccfc02d0b2ab829b430177b06d09c85760cc7f33501f5122ea887b0f07387"
-    assert hashlib.sha256(timer.encode()).hexdigest() == "026939e73d520aa285cd075fc7d0236863e5ba41db6b39e0f83030e63589c88d"
-    for line in ("Environment=WT_HOST=systemd", "Restart=on-failure", "OOMScoreAdjust=-500", "RuntimeMaxSec=36000",
+    assert hashlib.sha256(svc.encode()).hexdigest() == "8e12c480501d2c94e34bbec57fd38147dbc6569242de2f2f8733bd19665356d5"
+    assert hashlib.sha256(timer.encode()).hexdigest() == "ece06cb328749984b9d4322745be4fc41b87cdf289ffec6b178930f69e3bdd9f"
+    for line in ("Environment=WT_HOST=systemd", "Restart=on-failure", "OOMScoreAdjust=-500", "RuntimeMaxSec=39600",
                  "EnvironmentFile=/run/wt-secrets/env"):
         assert line in svc.splitlines()
     assert not any(x.startswith("Memory") for x in svc.splitlines())     # a runner is never capped
@@ -95,7 +96,7 @@ def test_the_paper_s_job_is_what_it_was():
     s = JOBS["paper-s"]
     assert (s.label, s.hour, s.minute, s.command, s.mode, s.log, s.et, s.runtime_max_h, s.desk, s.trading,
             s.preflight) == ("com.wt.paper-s", 22, 30, ("-c", "from wt.live.runner_s import run; run()"), "paper",
-                             "paper_s", "Mon..Fri 08:30", 10, "stocks", True, True)
+                             "paper_s", "Mon..Fri 06:50", 11, "stocks", True, True)
     assert "paper-s" in TRADING_JOBS and "paper-s" in jobs.KNOWN_JOBS and "paper_s" in jobs.KNOWN_LOGS
 
 
@@ -154,7 +155,7 @@ def test_the_qqq_rules_runner_is_still_importable_and_has_no_job():
 def test_its_deadline_is_the_close_plus_45_minutes():
     day = dt.date(2026, 11, 20)
     sessions = {day: Session(day, et(day, "09:30"), et(day, "16:00"))}
-    start = et(day, "08:30")
+    start = et(day, "06:50")
     assert jobs.deadline_for(JOBS["paper-s"], start, sessions) == et(day, "16:45") == \
         jobs.deadline_for(JOBS["paper-o"], start, sessions)
     assert jobs.deadline_for(JOBS["paper-s"], start, {}) == start + dt.timedelta(minutes=15)
