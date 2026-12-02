@@ -687,7 +687,20 @@ def gap_stage(symbol: str, attempt: int, order: GapOrder, bars: pd.DataFrame, da
 #       - max($0.05, half the 14-bar ATR).
 #
 # Readings this code takes where the record leaves a choice (listed in the pull request for the owner):
-#   * "the current bar's volume" is the newest closed bar's: the forming minute's volume is not read live.
+#   * "the current bar's volume" is the forming minute's, read live (DEC-0088 choice h; `scan_s.forming_volume`), over
+#     the mean of the 20 closed bars before it. When it cannot be read, the newest closed bar's is used, as DEC-0086's
+#     code did, and the row says so (`vol: closed`).
+#   * m2's level is read on the live price (DEC-0088 choice h): the next whole or half dollar over the price, or the
+#     day's high if nearer; a level the price has broken in the forming minute (over the newest close, at or under the
+#     price - $0.01) is the level being broken, so its trigger is live. With no live price, the newest close is used.
+#   * room to resistance (DEC-0088 rule a): the target level is the nearer of the day's high (the closed bars'), when
+#     it is over the entry, and the next whole or half dollar over the entry; no entry unless it is at
+#     least 2R away. Checked on the trigger here and again on the ask in the runner (`mom_room_ok`).
+#   * MACD (DEC-0088 choice e): its EMAs run over the previous session's closes (the seed) then today's; while fewer
+#     than 35 closes exist it is undefined, and an undefined MACD is not a veto.
+#   * the 09:30 opening-auction bar is not read by the red-volume veto (DEC-0088 choice i).
+#   * the bid must be at least $0.01 over the stop at the decision (DEC-0088 choice f; `bid_over_stop`).
+#   * the size is from the worst fill (DEC-0088 choice g): risk per share = (ask + entry pad) - (stop - exit pad).
 #   * a leg is the run of bars up to the newest bar before the pullback, each with a higher high than the one before;
 #     its "3 bars" are the bars that made a higher high; its swing low is the lowest low of the run and its start bar.
 #   * ATR(14) is the mean true range of the last 14 closed bars; the session VWAP uses each bar's (h + l + c) / 3.
@@ -719,7 +732,9 @@ ENTRY_PAD = (0.10, 0.03)             # limit = ask + min($0.10, 3% of the price)
 ENTRY_LIFE_S = 60.0
 QUICK_FAIL_S = 180.0
 MOM_RISK_PCT = 1.0                   # % of book equity per trade (EXP-0051 risk_pct_per_trade)
-SIZE_PAD = 0.02                      # shares = risk / (stop distance + $0.02)
+SIZE_PAD = 0.02                      # DEC-0086's size pad, replaced by DEC-0088 choice g (the worst fill); kept for record
+ROOM_R = 2.0                         # DEC-0088 rule a: the target level at least 2R over the entry
+OPEN_AUCTION_MIN = 9 * 60 + 30       # DEC-0088 choice i: the 09:30 bar is not read by the red-volume veto
 MOM_ENTRIES_MAX = 4
 MOM_PER_NAME_MAX = 2
 GIVE_BACK_START_R = 1.0
@@ -768,13 +783,38 @@ def session_vwap(bars: pd.DataFrame) -> float | None:
     return float((tp * v).sum() / v.sum())
 
 
-def macd_hist(closes: np.ndarray) -> float | None:
-    """MACD(12,26,9) minus its signal line at the newest close; None before 26 + 9 closes."""
+def macd_hist(closes: np.ndarray, seed: np.ndarray | None = None) -> float | None:
+    """MACD(12,26,9) minus its signal line at the newest close; None before 26 + 9 closes. `seed`: earlier closes
+    (the previous session's, DEC-0088 choice e) the EMAs run over first."""
     fast, slow, sig = MACD
+    if seed is not None and len(seed):
+        closes = np.concatenate([np.asarray(seed, float), np.asarray(closes, float)])
     if len(closes) < slow + sig:
         return None
     line = ema(closes, fast) - ema(closes, slow)
     return float(line[-1] - ema(line, sig)[-1])
+
+
+def room_level(entry: float, hod: float | None) -> float:
+    """DEC-0088 rule a: the nearer of the day's high (when over the entry) and the next whole or half dollar over it."""
+    lvl = half_dollar_above(entry)
+    return min(lvl, hod) if hod is not None and hod > entry + 1e-9 else lvl
+
+
+def mom_room_ok(entry: float, stop: float, hod: float | None) -> bool:
+    """Room to resistance: (target level - entry) >= 2 x (entry - stop)."""
+    return room_level(entry, hod) - entry >= ROOM_R * (entry - stop) - 1e-9
+
+
+def day_high(bars: pd.DataFrame) -> float | None:
+    """The day's high for the room rule: the closed bars' highest high. A live price over it is the move itself, so
+    an entry at or over it is at a new high of day and its level is the next whole or half dollar."""
+    return float(np.max(_arr(bars, "h"))) if len(bars) else None
+
+
+def bid_over_stop(bid: float | None, stop: float) -> bool:
+    """DEC-0088 choice f: the bid at the decision at least $0.01 over the stop (unknown: no)."""
+    return bid is not None and bid >= stop + TICK_UP - 1e-9
 
 
 def vol_above_avg(bars: pd.DataFrame, i: int, n: int = VOL_AVG_N) -> bool:
@@ -800,6 +840,7 @@ class MomSignal:
     stop: float | None = None
     leg_high: float | None = None
     leg_low: float | None = None
+    vol: str | None = None             # m2: whose volume was read, "live" or "closed" (DEC-0088 choice h)
 
     def row(self) -> dict[str, Any]:
         out: dict[str, Any] = {"why": self.why}
@@ -807,6 +848,8 @@ class MomSignal:
             v = getattr(self, k)
             if v is not None:
                 out[k] = round(float(v), 4)
+        if self.vol is not None:
+            out["vol"] = self.vol
         return out
 
 
@@ -840,35 +883,61 @@ def m1_setup(bars: pd.DataFrame) -> MomSignal:
     return MomSignal("m1", "no_pattern")
 
 
-def m2_setup(bars: pd.DataFrame) -> MomSignal:
-    """The level-break pattern on the closed bars (no live price, no veto)."""
+def m2_level(bars: pd.DataFrame, price: float | None) -> float:
+    """m2's level on the live price (DEC-0088 choice h). A whole or half dollar, or the day's high, that the price has
+    broken in the forming minute (over the newest close, at or under the price - $0.01, and the price no more than the
+    entry pad over its trigger) is the level being broken: the highest such. Otherwise the next whole or half dollar
+    over the price, or the day's high when that is nearer. With no live price, the newest close stands in for it
+    (DEC-0086's code)."""
+    h, c = _arr(bars, "h"), _arr(bars, "c")
+    close = float(c[-1])
+    hod = float(h.max())
+    if price is None:
+        price = close
+    broken = []
+    for lvl in (math.floor((price - TICK_UP) * 2 + 1e-9) / 2, hod):
+        trig = lvl + TICK_UP
+        if close + 1e-9 < lvl and trig <= price + 1e-9 and price <= trig + pad(trig) + 1e-9:
+            broken.append(lvl)
+    if broken:
+        return max(broken)
+    level = half_dollar_above(price)
+    if price < hod - 1e-12 and hod < level:
+        level = hod
+    return level
+
+
+def m2_setup(bars: pd.DataFrame, price: float | None = None, live_volume: float | None = None) -> MomSignal:
+    """The level-break pattern (no veto): the level on the live price, the touches on the closed bars, and the forming
+    minute's volume over the mean of the 20 closed bars before it (the newest closed bar's when it is unknown)."""
     if len(bars) < LEVEL_TOUCHES:
         return MomSignal("m2", "no_pattern")
-    h, c = _arr(bars, "h"), _arr(bars, "c")
-    last = float(c[-1])
-    level = half_dollar_above(last)
-    hod = float(h.max())
-    if last < hod - 1e-12 and hod < level:
-        level = hod
+    h, c, v = _arr(bars, "h"), _arr(bars, "c"), _arr(bars, "v")
+    level = m2_level(bars, price)
     w = slice(max(0, len(bars) - LEVEL_LOOKBACK), len(bars))
     touched = int(np.sum((h[w] >= level - 1e-9) & (c[w] < level - 1e-9)))
     if touched < LEVEL_TOUCHES:
         return MomSignal("m2", "no_pattern")
-    if not vol_above_avg(bars, len(bars) - 1):
-        return MomSignal("m2", "bar_volume", round(level + TICK_UP, 2))
+    if live_volume is not None:
+        prior = v[-VOL_AVG_N:]
+        vol, heavy = "live", bool(len(prior)) and float(live_volume) > float(prior.mean())
+    else:
+        vol, heavy = "closed", vol_above_avg(bars, len(bars) - 1)
+    if not heavy:
+        return MomSignal("m2", "bar_volume", round(level + TICK_UP, 2), vol=vol)
     a = atr(bars) or 0.0
     stop = round(level - max(M2_STOP_MIN, a / 2), 2)
-    return MomSignal("m2", "ok", round(level + TICK_UP, 2), stop)
+    return MomSignal("m2", "ok", round(level + TICK_UP, 2), stop, vol=vol)
 
 
-def mom_vetoes(bars: pd.DataFrame, price: float, now_min_s: tuple[int, int], sig: MomSignal) -> list[str]:
+def mom_vetoes(bars: pd.DataFrame, price: float, now_min_s: tuple[int, int], sig: MomSignal,
+               seed: np.ndarray | None = None) -> list[str]:
     """Every DEC-0086 veto that holds now, for an entry `sig` whose pattern is in place (codes, record order).
-    `price`: the last trade. `now_min_s`: (minute of the New York day, second)."""
+    `price`: the last trade. `now_min_s`: (minute of the New York day, second). `seed`: the MACD seed closes. An
+    undefined MACD (fewer than 35 closes with the seed) is not a veto (DEC-0088 choice e)."""
     out: list[str] = []
-    hist = macd_hist(_arr(bars, "c"))
-    if hist is None:
-        out.append("macd_warmup")
-    elif hist <= 0:
+    hist = macd_hist(_arr(bars, "c"), seed)
+    if hist is not None and hist <= 0:
         out.append("macd")
     vw = session_vwap(bars)
     if vw is None or price < vw - 1e-9:
@@ -881,9 +950,11 @@ def mom_vetoes(bars: pd.DataFrame, price: float, now_min_s: tuple[int, int], sig
     if any(topping_tail(bars, i) for i in range(max(0, n - TAIL_LOOKBACK), n)):
         out.append("topping_tail")
     if n:
-        v = _arr(bars, "v")
+        v = _arr(bars, "v").copy()
+        auction = np.asarray(et_minutes(bars)) == OPEN_AUCTION_MIN   # DEC-0088 choice i: not the opening auction
+        v[auction] = -1.0
         big = int(np.argmax(v))                                   # the first of equal highest volumes
-        if big >= n - RED_VOL_LOOKBACK and float(bars.c.iloc[big]) < float(bars.o.iloc[big]):
+        if v[big] >= 0 and big >= n - RED_VOL_LOOKBACK and float(bars.c.iloc[big]) < float(bars.o.iloc[big]):
             out.append("red_volume")
     a = atr(bars)
     e9 = float(ema(_arr(bars, "c"), EMA_N)[-1]) if n else None
@@ -894,10 +965,12 @@ def mom_vetoes(bars: pd.DataFrame, price: float, now_min_s: tuple[int, int], sig
     return out
 
 
-def mom_signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int]) -> MomSignal:
+def mom_signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int],
+               seed: np.ndarray | None = None, live_volume: float | None = None) -> MomSignal:
     """One entry on one candidate at a poll: "ok" when its pattern holds, the last trade is at or over its trigger,
-    no veto holds and the risk per share is inside its bounds; otherwise the first reason it is not."""
-    sig = m1_setup(bars) if code == "m1" else m2_setup(bars)
+    no veto holds, the risk per share is inside its bounds and there is room to resistance (`no_room`, DEC-0088
+    rule a); otherwise the first reason it is not. `seed`, `live_volume`: `scan_s.MomScanner.live_inputs`."""
+    sig = m1_setup(bars) if code == "m1" else m2_setup(bars, price, live_volume)
     if sig.why != "ok" or sig.trigger is None or sig.stop is None:
         return sig
     risk = sig.trigger - sig.stop
@@ -905,7 +978,9 @@ def mom_signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tu
         return replace(sig, why="risk_bounds")
     if price is None:
         return replace(sig, why="no_price")
-    veto = mom_vetoes(bars, price, now_min_s, sig)
+    if not mom_room_ok(sig.trigger, sig.stop, day_high(bars)):
+        return replace(sig, why="no_room")
+    veto = mom_vetoes(bars, price, now_min_s, sig, seed)
     if veto:
         return replace(sig, why=f"veto_{veto[0]}")
     if price < sig.trigger - 1e-9:
@@ -919,8 +994,9 @@ def mom_risk_ok(entry: float, stop: float) -> bool:
     return RISK_MIN - 1e-9 <= risk <= RISK_MAX_PCT * entry + 1e-9
 
 
-def mom_signals(bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int]) -> dict[str, MomSignal]:
-    return {c: mom_signal(c, bars, price, now_min_s) for c in MOM_CODES}
+def mom_signals(bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int],
+                seed: np.ndarray | None = None, live_volume: float | None = None) -> dict[str, MomSignal]:
+    return {c: mom_signal(c, bars, price, now_min_s, seed, live_volume) for c in MOM_CODES}
 
 
 def mom_choose(sigs: dict[str, MomSignal]) -> MomSignal | None:
@@ -1058,18 +1134,20 @@ class MomDay:
             return "name_max"
         return None
 
-    def size_factor(self, candidate_size: float) -> float:
+    def size_factor(self, candidate_size: float, foreign: bool = False) -> float:
         """Half on the day's first trade, after a losing trade, or for an unknown float; never less than half (the
-        halvings are one state, not a product: reading of the record's "at half size")."""
+        halvings are one state, not a product: reading of the record's "at half size"). A foreign listing halves
+        again, on top of that state (DEC-0088 rule c): 0.25 at the least."""
         half = self.entries == 0 or self.last_lost or candidate_size < 1.0
-        return 0.5 if half else 1.0
+        return (0.5 if half else 1.0) * (0.5 if foreign else 1.0)
 
 
-def mom_shares(equity: float, factor: float, trigger: float, stop: float, limit: float, settled_cash: float,
+def mom_shares(equity: float, factor: float, ask: float, stop: float, limit: float, settled_cash: float,
                max_qty: int, max_notional: float) -> int:
-    """1.0% of equity (times the halving) / (stop distance + $0.02), capped by settled cash and the hard caps."""
+    """1.0% of equity (times the halving) / the worst fill's risk per share, capped by settled cash and the hard caps.
+    The worst fill (DEC-0088 choice g): bought at the ask + the entry pad, sold at the stop - the exit pad."""
     risk = equity * MOM_RISK_PCT / 100 * factor
-    dist = trigger - stop + SIZE_PAD
+    dist = (ask + pad(ask)) - (stop - pad(stop))
     if dist <= 0 or limit <= 0:
         return 0
     n = int(risk // dist)

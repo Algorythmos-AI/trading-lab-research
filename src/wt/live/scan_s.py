@@ -195,6 +195,13 @@ class Universe:
 #   buyout           the forward news source (DEC-0081): any headline since 16:00 of the previous session that the
 #                    registered catalyst reading calls a buyout offer. Read every minute for the names left; only a
 #                    yes or no is kept, never a headline or a category
+#   fresh news       the same read (DEC-0088 rule d), from the earlier of that 16:00 and 24 hours before the minute: is
+#                    there an item created in the 24 hours before it? A failed read is unknown (`news_unknown`)
+#   foreign          the asset list's name (universe.foreign_symbols, DEC-0088 rule c), passed in as `foreign`
+#   MACD seed        the previous session's one-minute closes, 04:00-20:00, split-adjusted to today's basis, read with
+#                    the day context (DEC-0088 choice e). A failed read leaves no seed
+#   the leader       DEC-0088 rule b ranks every prefiltered name. A name that leads on its raw previous close and has
+#                    no day context yet has its context read, so the leader is ranked on the split basis
 #   offering         the name's SEC filings (by its CIK): a 424B1, 424B4 or 424B5 accepted in the last 30 sessions
 #                    (today and the 29 before it).
 #                    Read once a session per name; unreadable is unknown
@@ -208,6 +215,9 @@ MOM_CONTEXT_GROUP = 20               # names whose day context is read (and stor
 MOM_OFFERING_SESSIONS = 30           # today and the 29 sessions before it
 MOM_SCAN_END = "10:00"               # the scan's last minute: the baselines' windows reach as far (DEC-0086 rule 3)
 MOM_PM_FROM = "04:00"
+MOM_SEED_TO = "20:00"                # the previous session's last minute read for the MACD seed
+MOM_SEED_MAX = 390                   # closes kept for the seed
+MOM_LEADER_TRIES = 5                 # context reads a minute to put the leader on the split basis
 SEC_SUBMISSIONS = "https://data.sec.gov/submissions/"
 SEC_UA = {"User-Agent": "wt-research personal-trading-research-bot"}
 
@@ -219,6 +229,21 @@ class MomSnap:
     bid: float | None
     ask: float | None
     traded_at: pd.Timestamp | None = None     # the last trade's time (UTC)
+    day_volume: float | None = None           # today's daily bar volume, when the daily bar is today's
+    minute_bar: tuple[pd.Timestamp, float] | None = None   # the snapshot's minute bar (start, volume)
+
+
+def forming_volume(sn: MomSnap | None, closed: pd.DataFrame | None, now: Any) -> float | None:
+    """The volume of the minute now forming (DEC-0088 choice h): the snapshot's minute bar when it is that minute's,
+    else today's daily-bar volume less today's closed bars from 04:00 (never under 0), else None (unknown)."""
+    if sn is None:
+        return None
+    start = pd.Timestamp(now).floor("min")
+    if sn.minute_bar is not None and sn.minute_bar[0] == start:
+        return float(sn.minute_bar[1])
+    if sn.day_volume is not None and closed is not None and len(closed):
+        return max(0.0, float(sn.day_volume) - float(np.asarray(closed.v, float).sum()))
+    return None
 
 
 def parse_mom_snapshot(snap: Any, day: dt.date, prev: dt.date) -> MomSnap | None:
@@ -244,7 +269,20 @@ def parse_mom_snapshot(snap: Any, day: dt.date, prev: dt.date) -> MomSnap | None
         return None
     if prev_close is None or not (np.isfinite(last) and last > 0 and np.isfinite(prev_close) and prev_close > 0):
         return None
-    return MomSnap(last, prev_close, bid, ask, traded.tz_convert("UTC"))
+    day_v: float | None = None
+    mbar: tuple[pd.Timestamp, float] | None = None
+    try:                                        # optional: the forming minute's volume (DEC-0088 choice h)
+        if isinstance(bar, Mapping) and pd.Timestamp(bar["t"]).tz_convert(ET).date() == day:
+            day_v = float(bar["v"])
+    except (KeyError, TypeError, ValueError):
+        day_v = None
+    mb = snap.get("minuteBar")
+    try:
+        if isinstance(mb, Mapping):
+            mbar = (pd.Timestamp(mb["t"]).tz_convert("UTC"), float(mb["v"]))
+    except (KeyError, TypeError, ValueError):
+        mbar = None
+    return MomSnap(last, prev_close, bid, ask, traded.tz_convert("UTC"), day_v, mbar)
 
 
 def mom_prefilter(snaps: Mapping[str, Any], day: dt.date, prev: dt.date) -> dict[str, MomSnap]:
@@ -343,6 +381,15 @@ class MomName:
     splits: Any                          # corpactions.SplitFactors
     float_shares: float | None
     offering: bool | None
+    seed: np.ndarray = field(default_factory=lambda: np.zeros(0))   # MACD seed closes (DEC-0088 choice e)
+
+
+def seed_closes(bars: pd.DataFrame | None) -> np.ndarray:
+    """The last MOM_SEED_MAX closes of a name's previous-session bars, oldest first (none: an empty array)."""
+    if bars is None or not len(bars) or "c" not in bars:
+        return np.zeros(0)
+    b = bars.assign(t=pd.to_datetime(bars.t, utc=True)).sort_values("t")
+    return np.asarray(b.c, float)[-MOM_SEED_MAX:]
 
 
 @dataclass
@@ -359,6 +406,7 @@ class MomScanner:
     shares_asof: Any = None              # (symbol, date, SplitFactors) -> float | None
     cik_of: Any = None                   # symbol -> int | None
     sec: Any = sec_get
+    foreign: frozenset[str] = frozenset()   # DEC-0088 rule c: universe.foreign_symbols of the asset list
     names: dict[str, MomName] = field(default_factory=dict)
     bars: dict[str, pd.DataFrame] = field(default_factory=dict)
     scans: int = 0
@@ -395,6 +443,11 @@ class MomScanner:
             if len(pm):
                 parts.append(tagged(pm))
         pm = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["symbol", "t", "v"])
+        try:                                          # DEC-0088 choice e: the MACD seed; unread is no seed, no veto
+            seed = tagged(self.rest.bars(new, "1Min", to_utc_iso(et(self.prev, MOM_PM_FROM)),
+                                         to_utc_iso(et(self.prev, MOM_SEED_TO)), feed="sip", adjustment="split"))
+        except Exception:  # noqa: BLE001
+            seed = pd.DataFrame(columns=["symbol", "t", "c"])
         first = self.sessions[-(MOM_OFFERING_SESSIONS - 1)] if len(self.sessions) >= MOM_OFFERING_SESSIONS - 1 \
             else self.sessions[0]
         since = pd.Timestamp(et(first, "00:00"))
@@ -414,7 +467,8 @@ class MomScanner:
                 got = self.sec(cik)
                 off = offering_recent(got, since, pd.Timestamp(self.clock())) if got is not None else None
             base = pm[pm.symbol == s].reset_index(drop=True) if len(pm) else pd.DataFrame(columns=["t", "v"])
-            self.names[s] = MomName(prev_close, base, sf, fl, off)
+            sb = seed[seed.symbol == s] if len(seed) and "symbol" in seed else seed
+            self.names[s] = MomName(prev_close, base, sf, fl, off, seed_closes(sb))
 
     def refresh_bars(self, syms: list[str], now: dt.datetime) -> None:
         """Today's closed one-minute bars from 04:00 for these names: new names whole, the rest from their last bar."""
@@ -441,18 +495,44 @@ class MomScanner:
                 self.bars[s] = df
 
     def _buyouts(self, syms: list[str], now: dt.datetime) -> dict[str, bool | None]:
+        return self._news(syms, now)[0]
+
+    def _news(self, syms: list[str], now: dt.datetime) -> tuple[dict[str, bool | None], dict[str, bool | None]]:
+        """(buyout, fresh news) per name from one read of DEC-0081's store. Buyout: a headline since 16:00 of the
+        previous session that the catalyst reading calls a buyout offer. Fresh news (DEC-0088 rule d): an item created
+        in the 24 hours before `now`. A failed read leaves both unknown (None)."""
         from wt.core.clock import et, to_utc_iso
+        from wt.scanner import momentum as mom
         from wt.scanner.catalyst import best_catalyst_spec
+        close = pd.Timestamp(et(self.prev, "16:00"))
+        fresh_from = pd.Timestamp(now) - pd.Timedelta(hours=mom.NEWS_HOURS)
         try:
-            news = self.rest.news(syms, to_utc_iso(et(self.prev, "16:00")), to_utc_iso(now))
+            news = self.rest.news(syms, to_utc_iso(min(close, fresh_from).to_pydatetime()), to_utc_iso(now))
         except Exception:  # noqa: BLE001 — unread news is unknown
-            return {s: None for s in syms}
+            return {s: None for s in syms}, {s: None for s in syms}
         heads: dict[str, list[str]] = {s: [] for s in syms}
+        fresh: dict[str, bool | None] = {s: False for s in syms}
         for n in news:
+            try:
+                made = pd.Timestamp(n.get("created_at"))
+                made = made.tz_localize("UTC") if made.tzinfo is None else made
+            except (TypeError, ValueError):
+                made = None
             for s in n.get("symbols", []) or []:
-                if s in heads and n.get("headline"):
+                if s not in heads:
+                    continue
+                if made is not None and made >= close and n.get("headline"):
                     heads[s].append(str(n["headline"]))
-        return {s: best_catalyst_spec(heads[s])[1] == "buyout_offer" for s in syms}
+                if made is not None and fresh_from <= made <= pd.Timestamp(now):
+                    fresh[s] = True
+        return {s: best_catalyst_spec(heads[s])[1] == "buyout_offer" for s in syms}, fresh
+
+    def live_inputs(self, sym: str, sn: MomSnap | None, now: Any) -> dict[str, Any]:
+        """What the entries read live beside the closed bars (DEC-0088 choices e and h): the MACD seed and the forming
+        minute's volume, as keyword arguments of setups_live.mom_signals."""
+        ctx = self.names.get(sym)
+        return {"seed": ctx.seed if ctx is not None else None,
+                "live_volume": forming_volume(sn, self.bars.get(sym), now)}
 
     def minute(self, now: dt.datetime) -> tuple[Any, dict[str, MomSnap]]:
         """One scan at `now`: (momentum.Scan, the prefilter's snapshots). Raises when a read fails, or while an
@@ -486,31 +566,44 @@ class MomScanner:
                  and not (hod_min < mom.BACK_SIDE_BEFORE_MIN and snaps[s].last < max(hod, snaps[s].last)
                           * (1 - mom.BACK_SIDE_DROP))}
         self._context(sorted(early))
-        buy = self._buyouts(sorted(early), now) if early else {}
-        readings = []
-        for s in syms:
-            if s not in facts:
-                continue
-            vol, dvol, vw, hod, hod_min = facts[s]
+        buy, fresh = self._news(sorted(early), now) if early else ({}, {})
+
+        def reading(s: str) -> Any:
+            if s in facts:
+                vol, dvol, vw, hod, hod_min = facts[s]
+            else:                                     # no closed bar yet today: still ranked for the leader check
+                vol, dvol, vw, hod, hod_min = 0.0, 0.0, None, 0.0, now_min
             sn = snaps[s]
             last = max(sn.last, 0.0)
             ctx = self.names.get(s)
-            rvol: float | None
-            fl: float | None
-            off: bool | None
-            bo: bool | None
-            if s not in early or ctx is None or ctx.prev_close is None:
-                prev_close, rvol, fl, off, bo = sn.prev_close_raw, None, None, None, False
-            else:
+            rvol: float | None = None
+            fl: float | None = None
+            off: bool | None = None
+            bo: bool | None = False
+            fr: bool | None = True                    # not read: the name fails on today's bars already
+            prev_close = ctx.prev_close if ctx is not None and ctx.prev_close is not None else sn.prev_close_raw
+            if s in early and ctx is not None and ctx.prev_close is not None:
                 win = window_volumes(ctx.base, self.sessions[-mom.RVOL_SESSIONS:], now_min)
                 base = pd.DataFrame({"symbol": [s] * len(win), "date": [d for d, _ in win],
                                      "pm_volume": [v for _, v in win]})
                 base = features.adjust_pm_volume(base, ctx.splits, self.day)
                 rvol = mom.rvol_tod(vol, [float(x) for x in base.pm_volume]) if len(ctx.base) else None
-                prev_close, fl, off, bo = ctx.prev_close, ctx.float_shares, ctx.offering, buy.get(s)
-            readings.append(mom.Reading(symbol=s, last=last, prev_close=prev_close, volume=vol, dollar_volume=dvol,
-                                        rvol=rvol, float_shares=fl, bid=sn.bid, ask=sn.ask, buyout=bo,
-                                        offering_recent=off, hod=max(hod, last),
-                                        hod_min=hod_min if hod >= last else now_min,
-                                        vwap=vw if vw is not None else float("inf")))
-        return mom.scan(readings), snaps
+                fl, off, bo, fr = ctx.float_shares, ctx.offering, buy.get(s), fresh.get(s)
+            return mom.Reading(symbol=s, last=last, prev_close=prev_close, volume=vol, dollar_volume=dvol,
+                               rvol=rvol, float_shares=fl, bid=sn.bid, ask=sn.ask, buyout=bo,
+                               offering_recent=off, hod=max(hod, last),
+                               hod_min=hod_min if hod >= last else now_min,
+                               vwap=vw if vw is not None else float("inf"), minute=now_min, fresh_news=fr,
+                               foreign=s in self.foreign)
+        readings = {s: reading(s) for s in syms}
+        for _ in range(MOM_LEADER_TRIES):             # DEC-0088 rule b: rank the leader on the split basis
+            pool = [r for r in readings.values() if mom.leader_pool(r)]
+            if not pool:
+                break
+            lead = min(pool, key=mom.rank_key).symbol
+            if lead in self.names:
+                break
+            self._context([lead])
+            readings[lead] = reading(lead)
+        readings_ = [readings[s] for s in syms]
+        return mom.scan(readings_), snaps

@@ -45,13 +45,17 @@ def tape_of(rows_from: dict[str, list[tuple]], spread: float = 0.02, start: str 
     trades = [x for r in today.itertuples() for x in path(r.t, r.o, r.h, r.l, r.c)]
     tr = pd.DataFrame(trades, columns=["t", "p"])
     q = pd.DataFrame({"t": tr.t, "bp": tr.p - spread / 2, "ap": tr.p + spread / 2})
-    return Tape({sym: pd.concat([prev, today], ignore_index=True)}, {sym: q}, trades={sym: tr})
+    news = [{"created_at": pd.Timestamp(f"{PREV} 18:00", tz="America/New_York").tz_convert("UTC").isoformat(),
+             "symbols": [sym], "headline": "Company provides a business update"}]    # fresh news (DEC-0088 rule d)
+    return Tape({sym: pd.concat([prev, today], ignore_index=True)}, {sym: q}, trades={sym: tr}, news=news)
 
 
 @pytest.fixture
 def v2(env, monkeypatch):  # noqa: F811
-    """HYP-0076 switched on, a universe of one name with a 4M float and no SEC filer number, no news."""
+    """HYP-0076 switched on, a universe of one name with a 4M float and no SEC filer number, not foreign; the tape has
+    one fresh news item the evening before."""
     monkeypatch.setattr(runner_s, "switched_on", lambda: frozenset({"HYP-0076"}))
+    monkeypatch.setattr(runner_s, "mom_foreign", lambda: frozenset())
     monkeypatch.setattr(runner_s, "mom_inputs", lambda: (["ABC"], lambda s, d, f: 4_000_000.0, lambda s: None))
     return env
 
@@ -77,7 +81,7 @@ def closed_trade(code: str, entry: float, exit_: float, qty: int, n: int) -> lis
              "reason": "x", "code": code}]
 
 
-M1_BREAK = (5.67, 5.73, 5.66, 5.72, 40_000)                     # 07:46: trades through the 5.71 trigger, not
+M1_BREAK = (5.67, 5.73, 5.66, 5.72, 40_000)                     # 07:50: trades through the 5.71 trigger, not
 #                                                                 so far that it is over EMA9 + 2 ATR (about 5.739)
 
 
@@ -103,7 +107,7 @@ def test_first_pullback_then_half_off_and_the_trail(v2):
     rows = journal(v2)
     placed = one(rows, "entry_placed")
     assert placed["code"] == "m1" and placed["rank"] == 1 and placed["trigger"] == 5.71 and placed["stop"] == 5.62
-    assert "07:46:00" in placed["signal_t"] and placed["size"] == 0.5                  # first trade: half
+    assert "07:50:00" in placed["signal_t"] and placed["size"] == 0.5                  # first trade: half
     ask = placed["nbbo"][1]
     assert ask > placed["trigger"]                                     # the size is the ask's, not the trigger's
     assert placed["qty"] == sl.mom_shares(600.0, 0.5, ask, 5.62, placed["limit"], 600.0, 600, 600.0)
@@ -149,7 +153,7 @@ def test_flat_by_ten(v2):
     b = session(tape_of({"ABC": m1_day(creep)}, start="08:30"))
     rows = journal(v2)
     placed = one(rows, "entry_placed")
-    assert "09:16:00" in placed["signal_t"]
+    assert "09:20:00" in placed["signal_t"]
     closed = one(rows, "trade_closed")
     assert closed["reason"] == "time_1000"
     assert one(rows, "exit_signal")["reason"] == "time_1000"
@@ -176,13 +180,13 @@ def test_the_give_back_stop(v2):
 
 
 def test_the_settled_cash_cap(v2):
-    va = VirtualAccount(settled_cash=100.0)
+    va = VirtualAccount(settled_cash=40.0)                                  # under the 1%-risk size of about 10
     runner_s.VA_PATH.parent.mkdir(parents=True, exist_ok=True)
     va.save(runner_s.VA_PATH)
     b = session(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}))
     rows = journal(v2)
     placed = one(rows, "entry_placed")
-    assert placed["qty"] == int(100.0 // placed["limit"])                   # under the 1%-risk size of 27
+    assert placed["qty"] == int(40.0 // placed["limit"])
     assert placed["qty"] < sl.mom_shares(600.0, 0.5, 5.71, 5.62, placed["limit"], 600.0, 600, 600.0)
     assert placed["cash_capped"] is True
     flat_and_watched(b, rows)
@@ -335,3 +339,11 @@ def test_the_pdt_guard_refuses_a_fourth_day_trade_but_never_an_exit(v2):
     rows = journal(v2)
     assert one(rows, "entry_placed") and one(rows, "trade_closed")["reason"] == "stop"
     assert not [p for p in b.positions() if p.qty]
+
+
+def test_no_entry_without_room_to_resistance(v2):
+    from mom_bars import m1_tight_rows
+    b = session(tape_of({"ABC": m1_tight_rows() + [(5.67, 5.73, 5.66, 5.72, 40_000)]}))
+    rows = journal(v2)
+    assert not events(rows, "entry_placed") and not b.orders                 # DEC-0088 rule a
+    assert any(c.get("m1", {}).get("why") == "no_room" for r in events(rows, "mom_scan") for c in r["candidates"])

@@ -530,6 +530,15 @@ def mom_inputs() -> tuple[list[str], Callable[[str, dt.date, Any], float | None]
     return universe, shares_asof, cik_of
 
 
+def mom_foreign() -> frozenset[str]:
+    """The foreign listings of the asset list (DEC-0088 rule c). An unreadable list gives none."""
+    from wt.data.universe import ASSETS, foreign_symbols
+    try:
+        return foreign_symbols(pd.read_parquet(ASSETS))
+    except Exception:  # noqa: BLE001
+        return frozenset()
+
+
 # ---- Gap Hunter: the day's primary -------------------------------------------------------------------------------------
 def gap_selection(day: dt.date, open_dt: dt.datetime,
                   symbol: str | None = None) -> tuple[str | None, dict[str, Any] | None, dict[str, Any]]:
@@ -2107,7 +2116,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 refuse("no prior session in the market calendar")
             else:
                 mscan = scan_s.MomScanner(rest, day, prior_sessions, uni, clock, shares_asof=shares_asof,
-                                          cik_of=cik_of)
+                                          cik_of=cik_of, foreign=mom_foreign())
         except Exception as e:  # noqa: BLE001 — no scan inputs: no entry; a position is still managed
             refuse(f"Gap Hunter v2 scan inputs unavailable ({e.__class__.__name__})")
         for r in rows:                                        # the day's limits as the journal left them
@@ -2159,7 +2168,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             return
         mom_minute[0] = minute
         try:
-            res, _ = with_deadline(mscan.minute, now, deadline_s=45.0)
+            res, msnaps = with_deadline(mscan.minute, now, deadline_s=45.0)
         except Exception as e:  # noqa: BLE001 — a failed scan: no candidate this minute
             mom_cands.clear()
             mom_tally["scan_failed"] = mom_tally.get("scan_failed", 0) + 1
@@ -2172,7 +2181,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         rules = []
         for c in res.candidates:
             b = mscan.bars.get(c.symbol)
-            sig = sl.mom_signals(b, c.reading.last, (now_min, sec)) if b is not None and len(b) else {}
+            live = mscan.live_inputs(c.symbol, msnaps.get(c.symbol), now)
+            sig = sl.mom_signals(b, c.reading.last, (now_min, sec), **live) if b is not None and len(b) else {}
             rules.append({"rank": c.rank, "size": c.size, **{k: v.row() for k, v in sig.items()}})
         log("mom_scan", day=day, trial=trial, minute=minute.tz_convert(ET).strftime("%H:%M"),
             qualifying=len(res.qualifying), failed=res.failed, notes=res.notes, candidates=rules)
@@ -2208,7 +2218,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             b = mscan.bars.get(c.symbol)
             if sn is None or b is None or not len(b):
                 continue
-            want = sl.mom_choose(sl.mom_signals(b, sn.last, (now_min, sec)))
+            want = sl.mom_choose(sl.mom_signals(b, sn.last, (now_min, sec), **mscan.live_inputs(c.symbol, sn, now)))
             if want is not None:
                 mom_place(c, want, b, sn, now, minute)
                 return                                        # the highest-ranked live trigger takes the entry
@@ -2255,10 +2265,14 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 blockers.append("clock_skew")
             else:
                 pager.resolve("paper-s:clock-skew", "Sleeve S clock check: ok", "Clock skew is back in range.")
-        qty, limit, factor = 0, 0.0, mday.size_factor(c.size)
+        qty, limit, factor = 0, 0.0, mday.size_factor(c.size, foreign=c.foreign)   # DEC-0088 rule c
         cash_capped = False
         if not blockers and q is not None and not sl.mom_risk_ok(float(q[1]), want.stop):
             blockers.append("risk_bounds")                    # measured from the ask the entry pays, not the trigger
+        if not blockers and q is not None and not sl.bid_over_stop(float(q[0]), want.stop):
+            blockers.append("bid_at_stop")                    # DEC-0088 choice f
+        if not blockers and q is not None and not sl.mom_room_ok(float(q[1]), want.stop, sl.day_high(b)):
+            blockers.append("no_room")                        # DEC-0088 rule a, on the ask the entry pays
         if not blockers and q is not None:
             limit = sl.entry_limit(float(q[1]))
             qty = sl.mom_shares(va.equity, factor, float(q[1]), want.stop, limit, va.settled_cash,
