@@ -218,6 +218,7 @@ class MomSnap:
     prev_close_raw: float
     bid: float | None
     ask: float | None
+    traded_at: pd.Timestamp | None = None     # the last trade's time (UTC)
 
 
 def parse_mom_snapshot(snap: Any, day: dt.date, prev: dt.date) -> MomSnap | None:
@@ -228,7 +229,8 @@ def parse_mom_snapshot(snap: Any, day: dt.date, prev: dt.date) -> MomSnap | None
     if not isinstance(trade, Mapping):
         return None
     try:
-        if pd.Timestamp(trade["t"]).tz_convert(ET).date() != day:
+        traded = pd.Timestamp(trade["t"])
+        if traded.tz_convert(ET).date() != day:
             return None
         last = float(trade["p"])
         prev_close = None
@@ -242,7 +244,7 @@ def parse_mom_snapshot(snap: Any, day: dt.date, prev: dt.date) -> MomSnap | None
         return None
     if prev_close is None or not (np.isfinite(last) and last > 0 and np.isfinite(prev_close) and prev_close > 0):
         return None
-    return MomSnap(last, prev_close, bid, ask)
+    return MomSnap(last, prev_close, bid, ask, traded.tz_convert("UTC"))
 
 
 def mom_prefilter(snaps: Mapping[str, Any], day: dt.date, prev: dt.date) -> dict[str, MomSnap]:

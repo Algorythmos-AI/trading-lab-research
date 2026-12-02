@@ -206,6 +206,13 @@ def run(now: dt.datetime | None = None, dry_run: bool = False, env: Mapping[str,
     except Exception as e:  # noqa: BLE001 — a fault here must never reach the job runner as a traceback
         rc, said = 2, f"fault ({e.__class__.__name__})"
     print(f"gap hunter live: {said}", file=sys.stderr if rc else sys.stdout)
+    if not dry_run:
+        try:                                          # the outside watch too: every minute in this job's window, so a
+            from wt.ops.gap_watch import run as watch  # v2 position with no runner pages within about two minutes
+            if fired := watch():
+                print(f"gap hunter watch: {', '.join(fired)}")
+        except Exception as e:  # noqa: BLE001 — the watch must never fail this job
+            print(f"gap hunter watch: could not run ({e.__class__.__name__})")
     return rc
 
 

@@ -33,6 +33,7 @@ class Order:
     filled_qty: int = 0
     avg_fill_price: float | None = None
     broker_id: str | None = None
+    filled_at: str | None = None   # the broker's time of the (last) fill, ISO; None when unknown or unfilled
     extended_hours: bool = False   # eligible to fill before 09:30 and after 16:00: a limit order with tif day or gtc
     #                                only (the broker refuses any other); a plain order waits for the regular session
 
@@ -52,3 +53,5 @@ class AccountState:
     is_paper: bool
     blocked: bool = False
     extra: dict = field(default_factory=dict)
+    daytrade_count: int | None = None        # day trades in the last 5 sessions, as the broker counts them
+    pattern_day_trader: bool | None = None   # the broker's PDT flag

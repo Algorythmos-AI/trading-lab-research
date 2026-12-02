@@ -77,7 +77,9 @@ class AlpacaPaperBroker(Broker):
                      stop_price=float(o.stop_price) if o.stop_price else None,
                      tif=getattr(o.time_in_force, "value", "day"), extended_hours=bool(getattr(o, "extended_hours", False)),
                      status=_MAP.get(o.status.value, OrderStatus.UNKNOWN), filled_qty=int(float(o.filled_qty or 0)),
-                     avg_fill_price=float(o.filled_avg_price) if o.filled_avg_price else None, broker_id=str(o.id))
+                     avg_fill_price=float(o.filled_avg_price) if o.filled_avg_price else None, broker_id=str(o.id),
+                     filled_at=o.filled_at.isoformat() if getattr(o, "filled_at", None) is not None
+                     and hasattr(o.filled_at, "isoformat") else None)
 
     def account(self) -> AccountState:
         try:
@@ -86,7 +88,11 @@ class AlpacaPaperBroker(Broker):
             raise TransportError(e.__class__.__name__) from e
         return AccountState(equity=float(a.equity), cash=float(a.cash), buying_power=float(a.buying_power),
                             is_paper=str(a.account_number).startswith("PA"),
-                            blocked=bool(a.trading_blocked or a.account_blocked))
+                            blocked=bool(a.trading_blocked or a.account_blocked),
+                            daytrade_count=int(a.daytrade_count) if getattr(a, "daytrade_count", None) is not None
+                            else None,
+                            pattern_day_trader=bool(a.pattern_day_trader)
+                            if getattr(a, "pattern_day_trader", None) is not None else None)
 
     def clock(self) -> BrokerClock:
         try:

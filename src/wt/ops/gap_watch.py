@@ -10,6 +10,11 @@ already keeps:
 * the runner's journal (`data/live/smallcap_journal.jsonl`), for today's `armed` row, and its plan files, for an
   open position.
 
+Gap Hunter v2 (DEC-0086) holds positions from 07:00 with no stop at the broker: a v2 plan holding shares while no
+runner process holds its lock pages `paper-s:v2-unprotected` (priority 5) from 04:00 to the close. This watch also
+runs inside the Gap Hunter live-document job, every minute in its window, so that page comes within about two
+minutes once that job's timers fire from 06:50.
+
 It reads the session from the calendar (`wt.ops.window`). A day the calendar does not list is not watched, so a
 holiday never pages. Between the open plus 5 minutes and 1 minute before the close, each finding pages once a day
 and is resolved when it clears. Nothing here places, cancels or changes an order, and a failure never fails the
@@ -30,6 +35,8 @@ GRACE = dt.timedelta(minutes=5)          # the open plus this before "not armed"
 CLOSE_MARGIN = dt.timedelta(minutes=1)   # no finding in the last minute: the runner is ending by design
 TAIL_BYTES = 2_000_000                   # the journal's tail: today's rows are always within it
 KEYS = ("paper-s:watch-not-started", "paper-s:watch-ended", "paper-s:watch-dead", "paper-s:watch-not-armed")
+V2_KEY = "paper-s:v2-unprotected"
+V2_FROM = dt.time(4, 0)                  # a Gap Hunter v2 position can be held from the pre-market's start
 
 
 @dataclass(frozen=True)
@@ -74,6 +81,35 @@ def findings(now: dt.datetime, open_dt: dt.datetime | None, close_dt: dt.datetim
                         "The runner is up, but today's journal has no armed row and the market has been open "
                         "for 5 minutes. Its journal (refuse_to_arm, broker_connect_failed) says why." + held, prio)]
     return []
+
+
+def v2_finding(now: dt.datetime, close_dt: dt.datetime | None, runner_alive: bool, v2_open: int) -> Finding | None:
+    """Gap Hunter v2 (DEC-0086): its position has no stop at the broker while the runner watches it, so a v2 plan
+    holding shares with no runner process alive is unprotected. From 04:00 to the close on a session day, whatever
+    the heartbeat says (restarts used up, a preflight refusal, a dead process). After the close the runner rests a
+    GTC stop before it ends, so the finding stops there."""
+    if close_dt is None or runner_alive or not v2_open:
+        return None
+    start = dt.datetime.combine(close_dt.astimezone(ET).date(), V2_FROM, tzinfo=ET)
+    if not start <= now < close_dt:
+        return None
+    from wt.ops.alerts import count
+    return Finding(V2_KEY, "Gap Hunter v2 position unprotected",
+                   f"{count(v2_open)} Gap Hunter v2 position(s) are open and no runner is watching their stop: "
+                   "no stop rests at the broker. Restart paper-s or sell by hand. See the position alerts "
+                   "runbook.", 5)
+
+
+def v2_open_positions(plans: Path) -> int:
+    """Gap Hunter v2 plans holding shares (`kind` mom)."""
+    n = 0
+    for f in sorted(plans.glob("*.json")) if plans.exists() else []:
+        try:
+            raw = json.loads(f.read_text())
+            n += raw.get("kind") == "mom" and raw.get("state") in ("in_position", "exiting")
+        except (OSError, json.JSONDecodeError, AttributeError):
+            continue
+    return n
 
 
 def _when(text: Any) -> dt.datetime | None:
@@ -137,15 +173,20 @@ def run(now: dt.datetime | None = None, alerts: Any = None) -> list[str]:
     today = now.astimezone(ET).date()
     s = sessions.get(today)
     rows = journal_tail(runner_s.JOURNAL)
+    alive = locks.is_held(runner_s.RUNNER_LOCK)
     found = findings(now, s.open if s else None, s.close if s else None, last_runs().get("paper-s"),
-                     locks.is_held(runner_s.RUNNER_LOCK), armed_on(rows, today),
-                     open_positions(runner_s.PLANS))
+                     alive, armed_on(rows, today), open_positions(runner_s.PLANS))
+    v2 = v2_finding(now, s.close if s else None, alive, v2_open_positions(runner_s.PLANS))
+    if v2 is not None:
+        found.append(v2)
     day = today.isoformat()
     fired = []
     hit = {f.key for f in found}
     for f in found:
         if alerts.fire(f"{f.key}:{day}", f.title, f.message, f.priority):
             fired.append(f.key)
+    if s is not None and v2 is None and now < s.close:
+        alerts.resolve(f"{V2_KEY}:{day}", "Gap Hunter v2: no unwatched position", "Its positions are watched again.")
     if s is not None and s.open + GRACE <= now < s.close - CLOSE_MARGIN:
         for key in KEYS:
             if key not in hit:

@@ -35,10 +35,13 @@ class SimBroker(Broker):
         self.fail_next_positions = 0
         self.placed: list[str] = []            # every accepted client order id, in order
         self.clock_fn: Callable[[], BrokerClock] | None = None
+        self.daytrade_count: int | None = None   # what account() reports (a test sets it)
+        self.pattern_day_trader: bool | None = None
 
     def account(self) -> AccountState:
         eq = self.cash + sum(p.qty * p.avg_price for p in self.pos.values())
-        return AccountState(equity=eq, cash=self.cash, buying_power=self.cash, is_paper=True)
+        return AccountState(equity=eq, cash=self.cash, buying_power=self.cash, is_paper=True,
+                            daytrade_count=self.daytrade_count, pattern_day_trader=self.pattern_day_trader)
 
     def positions(self) -> list[Position]:
         if self.fail_next_positions:
@@ -88,8 +91,9 @@ class SimBroker(Broker):
         return self.clock_fn()
 
     # --- test helpers ---
-    def fill(self, cid: str, price: float, qty: int | None = None) -> None:
+    def fill(self, cid: str, price: float, qty: int | None = None, at: str | None = None) -> None:
         o = self.orders[cid]
+        o.filled_at = at
         q = qty or (o.qty - o.filled_qty)
         prev = o.filled_qty
         o.filled_qty += q
