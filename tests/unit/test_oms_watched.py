@@ -109,4 +109,5 @@ def test_a_plan_it_does_not_watch_keeps_a_resting_stop_and_ordinary_exits(tmp_pa
     assert [(o.type, o.tif) for o in b.own_sells("ABC")] == [("stop", "gtc")]
     assert not oms.exit_now(old, None, reason="adopted_exit", market=True)      # nobody takes it: it times out
     assert [o.type for o in b.own_sells("ABC")] == ["stop"]                     # re-protected with a stop
-    assert any(o.type == "market" and not o.extended_hours for o in b.orders.values())
+    sale = next(o for o in b.orders.values() if o.side == "sell" and o.type != "stop")
+    assert (sale.type, sale.extended_hours, sale.limit_price) == ("limit", True, 5.70)   # fills before the open

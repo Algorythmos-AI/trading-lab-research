@@ -231,3 +231,22 @@ def test_a_position_it_did_not_open_keeps_a_resting_stop_on_a_v2_day(v2):
     old_orders = [o for o in broker.orders.values() if o.symbol == "OLD"]
     assert any(o.type == "stop" and o.tif == "gtc" for o in old_orders)       # MultiOMS's stop, not a watched one
     assert not [p for p in broker.positions() if p.qty]
+
+
+def test_an_adopted_position_leaves_with_one_extended_limit_before_the_open_not_a_cycle(v2):
+    from wt.core.types import Position
+    tape = tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])})
+    old = minute_bars([(9.0, 9.02, 8.98, 9.0, 5_000)] * 390, start_et="04:00", day=str(DAY))
+    tape.bars["OLD"] = old
+    tape.quotes["OLD"] = pd.DataFrame({"t": old.t, "bp": 8.99, "ap": 9.01})
+    clock = ReplayClock(at(6, 55))
+    broker = BarFillBroker(clock, tape, SESS)
+    broker.pos["OLD"] = Position("OLD", 10, 9.0)
+    runner_s.run(DAY, poll_s=10.0, broker=broker, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                 sleep_fn=clock.sleep, environ=KEYS)
+    sells = [o for o in broker.orders.values() if o.symbol == "OLD" and o.side == "sell" and o.type != "stop"]
+    stops = [o for o in broker.orders.values() if o.symbol == "OLD" and o.type == "stop"]
+    assert len(sells) == 1 and sells[0].type == "limit" and sells[0].extended_hours      # one sale, not a cycle
+    assert len(stops) == 1                                                                 # never cancelled and put back
+    sold = next(f for f in broker.fills if f.symbol == "OLD" and f.side == "sell")
+    assert sold.t < pd.Timestamp(at(9, 30))                                                # out before the open

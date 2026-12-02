@@ -337,7 +337,7 @@ def sec_get(cik: int) -> Any:
 class MomName:
     """A name's day context, read once a session."""
     prev_close: float | None
-    base: pd.DataFrame                   # raw minute bars of the prior sessions, 04:00-09:30
+    base: pd.DataFrame                   # raw minute bars of the prior sessions, 04:00-10:00
     splits: Any                          # corpactions.SplitFactors
     float_shares: float | None
     offering: bool | None
@@ -386,7 +386,7 @@ class MomScanner:
         raw = tagged(self.rest.bars(new, "1Day", start, end, feed="sip", adjustment="raw"))
         adj = tagged(self.rest.bars(new, "1Day", start, end, feed="sip", adjustment="split"))
         sf = split_table(raw, adj, self.day)
-        parts = []                                    # each prior session's 04:00-09:30 only, raw shares
+        parts = []                                    # each prior session's 04:00-10:00 only, raw shares
         for d in self.sessions[-20:]:
             pm = self.rest.bars(new, "1Min", to_utc_iso(et(d, MOM_PM_FROM)), to_utc_iso(et(d, MOM_SCAN_END)),
                                 feed="sip", adjustment="raw")

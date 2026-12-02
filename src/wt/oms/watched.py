@@ -11,7 +11,8 @@ on, everything this manager sends is a limit order with `extended_hours`, time i
               under the plan's stop (`wt.live.setups_live.mom_exit_step`).
 
 Only the plans `watched` names are watched (the runner: today's own v2 plans). Every other plan keeps MultiOMS's
-resting stop and exits.
+resting GTC stop until a sale is working, and gets it back if the sale misses; its sale is the same extended-hours
+limit, so it can leave before the open.
 
 With `watch` off (after the close, when an open position must keep a resting GTC stop overnight) it is MultiOMS.
 Everything else, the order ids, the guard, the confirmed cancels, the part sales, is MultiOMS's.
@@ -48,7 +49,9 @@ class WatchedOMS(MultiOMS):
                      extended_hours=True)
 
     def _sell_order(self, p: TradePlan, cid: str, qty: int, limit_price: float | None, market: bool) -> Order:
-        if not self.watches(p):
+        """While the watch is on, every exit is an extended-hours limit at the given price (or the bid less the pad):
+        a plain market order cannot fill before the open. Watched or not decides only the stop, never the sale."""
+        if not self.watch:
             return super()._sell_order(p, cid, qty, limit_price, market)
         px = limit_price
         if market or px is None:
