@@ -28,6 +28,12 @@ LISTED = {"NASDAQ", "NYSE", "AMEX"}
 FUND_RX = re.compile(r"\b(ETF|ETN|Funds?|Index|Trust|Notes?|Warrants?|Rights?|Units?|Preferred|Preference|Prfrd|"
                      r"Cumulative|Perpetual|Acquisition Corp)\b"
                      r"|\b1\s?/\s?[\d,\s]*\d(?:st|nd|rd|th)?\s+(?:of|interest|int)\b", re.I)
+# A foreign listing (DEC-0088 rule c): the asset name says the security is an ordinary share or a depositary share or
+# receipt, the wording foreign private issuers list under, and the words DEC-0085 stopped treating as a fund. The asset
+# list has no country field, so this is a name proxy: a foreign company listed as "Common Stock" or "Common Shares"
+# (many Canadian, Israeli and Bermudan issuers) is not caught, and an Irish- or UK-domiciled US company listed as
+# "Ordinary Shares" is.
+FOREIGN_RX = re.compile(r"\bOrdinary\s+Shares?\b|\bDepositary\b|\bADS\b|\bADRs?\b", re.I)
 DAILY = DATA_DIR / "daily" / "equities_daily.parquet"
 ASSETS = DATA_DIR / "daily" / "assets.parquet"
 
@@ -50,6 +56,19 @@ def build_assets(a: AlpacaREST) -> pd.DataFrame:
 def fund_like(name: object) -> bool:
     """True if an asset name is a fund, note, warrant, right, unit, preferred or blank-check vehicle (FUND_RX)."""
     return isinstance(name, str) and bool(FUND_RX.search(name))
+
+
+def foreign_listing(name: object) -> bool:
+    """True if an asset name reads as a foreign listing: ordinary shares, or a depositary share or receipt (FOREIGN_RX)."""
+    return isinstance(name, str) and bool(FOREIGN_RX.search(name))
+
+
+def foreign_symbols(assets: pd.DataFrame) -> frozenset[str]:
+    """The symbols whose asset name reads as a foreign listing (DEC-0088 rule c). No `name` column: none."""
+    if "name" not in assets:
+        return frozenset()
+    keep = assets["name"].map(foreign_listing).astype(bool)
+    return frozenset(assets.symbol.astype(str)[keep])
 
 
 def stock_universe(assets: pd.DataFrame, active_only: bool = False) -> set[str]:

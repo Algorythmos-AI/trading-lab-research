@@ -146,9 +146,17 @@ class V2:
         return tuple(sl.MOM_CODES)
 
     @staticmethod
-    def signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int]) -> Any:
+    def signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int],
+               daily: Any = None) -> Any:
         from wt.live import setups_live as sl
-        return sl.mom_signal(code, bars, price, now_min_s)
+        return sl.mom_signal(code, bars, price, now_min_s, daily=daily)
+
+    @staticmethod
+    def daily(daily_bars: pd.DataFrame | None, day: dt.date) -> Any:
+        """DEC-0088 rule a's daily reading, as the live scanner builds it (scan_s.daily_room) from the tape's daily
+        bars before `day`. They are the recorded raw bars: no split adjustment (an approximation on a split name)."""
+        from wt.live import scan_s
+        return scan_s.daily_room(daily_bars, day)
 
     @staticmethod
     def prefilter_code(snap: Any, day: dt.date, prev: dt.date) -> str:
@@ -450,7 +458,8 @@ def trigger_why(code: str, sym: str, t: int, day: dt.date, tape: DayTape) -> str
     b = tape.closed_bars(sym, et(day, "04:00"), now)
     if not len(b):
         return "no_bars"
-    first = V2.signal(code, b, None, (t, SETTLE_S))
+    daily = V2.daily(tape.daily.get(sym), day)
+    first = V2.signal(code, b, None, (t, SETTLE_S), daily)
     if first.why != "no_price" or first.trigger is None:
         return str(first.why)
     full = tape.bars.get(sym)
@@ -459,7 +468,7 @@ def trigger_why(code: str, sym: str, t: int, day: dt.date, tape: DayTape) -> str
         price = max(float(first.trigger), float(cur.o.iloc[0]))
     else:
         price = float(b.c.iloc[-1])
-    return str(V2.signal(code, b, price, (t, SETTLE_S)).why)
+    return str(V2.signal(code, b, price, (t, SETTLE_S), daily).why)
 
 
 # ---- the summary ---------------------------------------------------------------------------------------------------
@@ -557,6 +566,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--date", default=None)
     r.add_argument("--live-check", default=None, metavar="DATE")
     r.add_argument("--per-minute", type=int, default=900)
+    r.add_argument("--shard", default=None, help="k/n: run the k-th of n contiguous slices of the days (0-based)")
     r.add_argument("--any-input", action="store_true", help="accept a trades file other than the frozen one")
     s = sub.add_parser("summary")
     s.add_argument("--out", type=Path, required=True)
@@ -590,7 +600,9 @@ def main(argv: list[str] | None = None) -> int:
     from wt.core.config import DATA_DIR
     from wt.data.alpaca import AlpacaREST
     data_dir = args.data_dir or DATA_DIR
-    real = Counted(AlpacaREST(per_minute=args.per_minute))
+    shards = int(args.shard.split("/")[1]) if args.shard else 1
+    # the 1,000-a-minute cap is the run's, not each process's: n shards side by side share it
+    real = Counted(AlpacaREST(per_minute=max(1, args.per_minute // shards)))
     tally: Counter[str] = Counter()
     sec = memo_sec(tally)
     shares_asof, cik_of, has_float = float_readers(data_dir)
@@ -615,7 +627,13 @@ def main(argv: list[str] | None = None) -> int:
     sessions = {x.date: (str(x.open)[:5], str(x.close)[:5]) for x in cal.itertuples()}
     not_session = [d for d in todo if d not in sessions]
     excluded["not_a_session"] += sum(1 for d in not_session for x in by_day.get(d, []) if window(x) in ("in", "late"))
-    todo = [d for d in todo if d in sessions and not (out / "days" / f"{d}.json").exists()]
+    todo = [d for d in todo if d in sessions]
+    if args.shard:
+        # sliced before the cache is consulted, so a shard keeps its own days on a resume
+        k, n = (int(v) for v in args.shard.split("/"))
+        size = -(-len(todo) // n)
+        todo = todo[k * size:(k + 1) * size]                      # contiguous: each shard reads only its own range
+    todo = [d for d in todo if not (out / "days" / f"{d}.json").exists()]
     if args.days is not None:
         todo = todo[:args.days]
     (out / "excluded.json").write_text(json.dumps(dict(excluded), sort_keys=True))

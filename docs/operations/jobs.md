@@ -56,6 +56,15 @@ The table between the markers is generated from `JOBS`. If you change the schedu
   takes a second attempt (`src/wt/live/runner_s.py`). When `S.switched_on` is HYP-0072 (DEC-0076), the tier-2 names
   are journaled once as `gap_names`. A restart that finds the day's `gap_primary` but no `gap_names` chooses the names
   from the same 09:25 pool and journals them then.
+- **`paper-s` under Gap Hunter v2** (DEC-0086). The full poll runs every 10 s. While v2 shares are held, the runner
+  also decides the watched stop every 2 s between full polls, from one quote-and-trade read. Once a minute the held
+  name's bars are refreshed before that read; a slow read gives up after 3 s, so the stop waits at most 3 s for it. The minute scan runs on
+  its own thread: it ends itself at 38 s, and none of its reads outlives 45 s. The poll waits at most 5 s for it (1.5 s
+  with a plan in play) and takes the result at a later poll. Market data is capped at 1,000 calls a minute, and 100 of
+  those are kept for stop and exit reads. The news read at arming gives up after 3 s. Pages: `paper-s:v2-inputs`
+  (an input missing at arming), `paper-s:scan-failed:<day>` (three bad scan minutes in a row), and per trade
+  `paper-s:<kind>:<attempt>:<day>` for `exit-missed`, `exit-halted`, `exit-rejected`, `stop-unconfirmed` and
+  `data-timeout`. A per-trade key never names the symbol and is resolved when the trade closes.
 - **`paper-s` started after the close** (a restart once the market has closed) arms nothing and sends nothing. It
   still reads the account: each long position is journaled as `END_OF_DAY_NOT_FLAT` with `late_start` and whether a
   GTC stop of the desk's covers it, and pages `paper-s:not-flat`; each short is journaled the same way and pages

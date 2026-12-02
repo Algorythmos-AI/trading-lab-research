@@ -85,27 +85,44 @@ the stop rule, the day stop, the clock-skew and halted-bar gates, reconciliation
                live on its last trade, with no veto and no day-limit lockout, takes the entry: a limit buy at the
                ask plus the lesser of $0.10 and 3%, extended hours, cancelled after 60 s. One position at a time.
   the stop     No stop order rests at the broker (pre-market takes limit orders only): `wt.oms.watched` sends only
-               extended-hours limits and the runner sells when the bid reaches the stop. DEC-0073's X3 (no resting
-               stop) therefore does not apply to a watched position; a position with no fresh bid is journaled
-               (`watch_blind`) and paged as a quote outage instead. After the close the watch ends and an open
-               position gets a resting GTC stop, as on the other rules' days.
+               extended-hours limits and the runner sells when the bid reaches the stop. While it holds shares (a
+               position, or part of an entry that still works) the stop is decided every 2 s between the full polls,
+               on a quote and last trade read together just before the decision (`Data.tape`, a priority call the
+               scan cannot starve). A bid at or under the stop counts only when a trade at or under it in the last
+               10 s, or a spread at most 3x the entry's, confirms it (`stop_unconfirmed` otherwise). A part-filled
+               entry hit by its stop or by 10:00 has the rest cancelled and the shares sold. For exits a bid is fresh
+               when the quote's or the last trade's time is within the quote-age limit. DEC-0073's X3 (no resting
+               stop) does not apply to a watched position; one with no fresh bid is journaled (`watch_blind`) and
+               paged as a quote outage instead. After the close the watch ends and an open position gets a resting
+               GTC stop, as on the other rules' days.
   the exit     `setups_live.mom_exit_step`: the stop on the bid, the quick fail (no new high in 3 minutes), half at
                the first target and the stop to the entry, then out on a trade under the prior bar's low, a close
                under EMA9 or a topping tail; flat by 10:00. Every exit is a limit at the bid less the same pad.
   the misses   An exit that does not fill widens its price before 09:30 (1x, 2x, 3x the pad; paged on the third miss),
                and from 09:30 becomes a market sale after two misses, at once at 10:00 (DEC-0086 note of 2026-12-02).
+               Nothing is sent without a fresh bid, a market sale included: a halted or crossed name waits
+               (`exit_waiting_quote`, never a miss; paged once when the sale is due at the market). An exit the
+               broker refuses is a miss (`exit_rejected`, paged after three). Exit pages carry the attempt and the
+               day in their key and are resolved when the trade closes.
                No entry is taken with the account under US$25,000 and 3 day trades counted (`pdt_guard`), or on a
                last trade older than 30 s pre-market, 10 s after the open (`last_age`). Exits are never held back.
   the limits   `setups_live.MomDay`: four entries a day, two in a name, none in a name after a loss in it; the
-               first trade and the one after a loss at half size; the give-back stop. Rebuilt from the journal.
-  the journal  `mom_scan` each minute: the number of qualifying names, the failure counts, and each candidate's
-               rank and its m1 and m2 state as codes. Orders and exits as DEC-0068's. No page names a symbol.
+               first trade and the one after a loss at half size; the give-back stop. Rebuilt from the journal after
+               the startup booking; a close whose fill cannot be read yet counts at its stop and is corrected once
+               the fill is read.
+  the journal  `mom_scan` each minute, also while a plan is in play (the scan runs on its own thread and never
+               holds up the watched stop): the number of qualifying names, the failure counts, and each candidate's
+               rank and its m1 and m2 state as codes. A scan ends itself at its deadline (`mom_scan_overrun` names
+               the names it could not read); three bad minutes in a row page. Inputs missing at arming (universe,
+               share counts, news) page before `armed`; without the universe or the news, entries are off. Orders
+               and exits as DEC-0068's. No page names a symbol.
 
 The journal names a gap rule by its code and never by a setup's name; no headline or catalyst category is read into
 it. DEC-0068's note of 2026-11-20 lists the readings this mode had to choose, for the owner to confirm.
 """
 from __future__ import annotations
 
+import concurrent.futures as cf
 import datetime as dt
 import json
 import math
@@ -125,7 +142,8 @@ from wt.backtest.engine import size_position
 from wt.core import ledger
 from wt.core.clock import ET, et, to_utc_iso
 from wt.core.config import CONFIG_DIR, DATA_DIR, ROOT, STATE_DIR, env
-from wt.data.alpaca import DATA
+from wt.core.types import OrderStatus
+from wt.data.alpaca import DATA, call_deadline, priority_calls
 from wt.live import scan_s
 from wt.live import setups_live as sl
 from wt.live.runner_b import measure_skew, target_exit_limit, times_from_clock, with_deadline
@@ -178,6 +196,21 @@ PM_BARS_DIR = DATA_DIR / "pm_bars_live"     # (wt.scanner.pool: LIVE_POOL_DIR, L
 PM_FROM = "04:00"
 GAP_ENTRY_ORDERS_MAX = 40       # entry orders a day; the rest of S.max_orders_per_day (60) is left to the exit
 PDT_READ_EVERY_S = 60.0         # Gap Hunter v2: the account's day-trade count is read at most this often
+MOM_WATCH_POLL_S = 2.0          # Gap Hunter v2: while it holds shares, its stop is decided this often (between polls)
+MOM_SCAN_SOFT_S = 38.0          # the minute scan ends itself here (checked between its reads) ...
+MOM_SCAN_DEADLINE_S = 45.0      # ... and none of its reads outlives this
+MOM_SCAN_HELD_WAIT_S = 1.5      # with a plan in play the poll waits at most this long for a scan; it finishes later
+MOM_SCAN_IDLE_WAIT_S = 5.0      # with nothing in play, at most this long: the kill file, held plans and bookings wait
+MOM_SCAN_PAGE_AFTER = 3         # minute scans in a row that failed or overran before the owner is paged
+MOM_INPUTS = ("universe", "float_table", "news")      # Gap Hunter v2's inputs read at arming (pages name these words)
+STOP_CONFIRM_TRADE_S = 10.0     # a bid at or under the stop counts when a trade at or under it is this recent ...
+STOP_CONFIRM_SPREAD_X = 3.0     # ... or when the spread is at most this many times the spread at the entry
+STOP_UNCONFIRMED_HONOUR_S = 20.0  # a bid at or under the stop this long without confirmation is honoured anyway
+EXIT_REJECT_PAGE_AFTER = 3      # exits the broker refused before the owner is paged
+NEWS_PROBE_S = 3.0              # Gap Hunter v2's one news read at arming gives up after this
+MOM_HELD_BARS_S = 3.0           # the held name's minute bars, read before its stop: slow bars wait, the stop does not
+DATA_PER_MINUTE = 1000          # sleeve S's own market-data cap; the S pair's plan allows 10,000 (X-RateLimit-Limit)
+DATA_RESERVE = 100              # market-data calls a minute kept for the stop and exit reads (alpaca.priority_calls)
 STOP_MOVE_TRIES = 3             # a stop the broker will not take at one price is not asked for a fourth time
 # the journal rows the execution stops read (wt.risk.execution_stops, DEC-0073)
 X_EVENTS = frozenset({"short_position", "END_OF_DAY_NOT_FLAT", "unprotected", "gap_primary", "gap_names",
@@ -391,7 +424,8 @@ class Data:
         return {str(s): [float(v) for v in g.sort_values("t").v] for s, g in b.groupby("symbol")}
 
     def quote(self, sym: str) -> tuple[float, float, pd.Timestamp] | None:
-        j = self.a.get(f"{DATA}/v2/stocks/quotes/latest", {"symbols": sym, "feed": "sip"})
+        with priority_calls():                                 # a stop or an exit may hang on it: never starved
+            j = self.a.get(f"{DATA}/v2/stocks/quotes/latest", {"symbols": sym, "feed": "sip"})
         q = (j.get("quotes") or {}).get(sym)
         if not q or not q.get("bp") or not q.get("ap"):
             return None
@@ -399,6 +433,52 @@ class Data:
         if bid <= 0 or ask < bid:
             return None
         return bid, ask, pd.Timestamp(q["t"])
+
+    def tape(self, sym: str) -> TapeRead:
+        """The latest quote and the latest trade of one name from one snapshot read (a priority call), so a stop is
+        decided on a bid and a last trade read together, just before the decision. A snapshot without a two-sided
+        quote is completed by the latest-quote read."""
+        with priority_calls():
+            j = self.a.get(f"{DATA}/v2/stocks/snapshots", {"symbols": sym, "feed": "sip"})
+        snap = j.get(sym) if isinstance(j, Mapping) else None
+        snap = snap if isinstance(snap, Mapping) else {}
+        q, t = snap.get("latestQuote"), snap.get("latestTrade")
+        last = trade_t = None
+        try:
+            if isinstance(t, Mapping) and t.get("p") and t.get("t"):
+                last, trade_t = float(t["p"]), pd.Timestamp(t["t"])
+        except (TypeError, ValueError):
+            last = trade_t = None
+        try:
+            if isinstance(q, Mapping) and q.get("bp") and q.get("ap") and q.get("t"):
+                return TapeRead(float(q["bp"]), float(q["ap"]), pd.Timestamp(q["t"]), last, trade_t)
+        except (TypeError, ValueError):
+            pass
+        qq = self.quote(sym)
+        if qq is None:
+            return TapeRead(None, None, None, last, trade_t)
+        return TapeRead(qq[0], qq[1], qq[2], last, trade_t)
+
+
+@dataclass(frozen=True)
+class TapeRead:
+    """One read of a name's latest quote and trade (Data.tape). Any part may be missing."""
+    bid: float | None
+    ask: float | None
+    quote_t: pd.Timestamp | None
+    last: float | None
+    trade_t: pd.Timestamp | None
+
+    def bid_fresh(self, now: dt.datetime, max_age_s: float) -> float | None:
+        """The bid an exit may act on, or None: no two-sided quote, a crossed one (a halt shows as one, or as none),
+        or nothing fresh. Fresh means the quote's time or the last trade's is at most `max_age_s` old: a thin
+        pre-market name holds one NBBO for longer than that while it still trades. Exits only; the entry's rule
+        (the quote's own time) is unchanged."""
+        if self.bid is None or self.ask is None or self.bid <= 0 or self.ask < self.bid:
+            return None
+        n = pd.Timestamp(now)
+        ages = [(n - x).total_seconds() for x in (self.quote_t, self.trade_t) if x is not None]
+        return self.bid if ages and min(ages) <= max_age_s else None
 
 
 # ---- plans ----------------------------------------------------------------------------------------------------------
@@ -512,8 +592,11 @@ def mom_inputs() -> tuple[list[str], Callable[[str, dt.date, Any], float | None]
     """(the DEC-0085 stock universe, a share-count reader on the split basis, the CIK map). The universe comes from
     data/daily/assets.parquet; a missing shares table leaves every float unknown (and every offering unread)."""
     from wt.data.edgar import SharesOutstanding
-    from wt.data.universe import ASSETS, stock_universe
-    universe = sorted(stock_universe(pd.read_parquet(ASSETS), active_only=True))
+    from wt.data.universe import ASSETS, foreign_symbols, stock_universe
+    _MOM_FOREIGN[0] = None
+    assets = pd.read_parquet(ASSETS)
+    universe = sorted(stock_universe(assets, active_only=True))
+    _MOM_FOREIGN[0] = foreign_symbols(assets)            # DEC-0088 rule c, from the same read (mom_foreign)
     try:
         cur: list[Any] = [None]
         so = SharesOutstanding(split_factors=lambda: cur[0])
@@ -528,6 +611,21 @@ def mom_inputs() -> tuple[list[str], Callable[[str, dt.date, Any], float | None]
         c = so.map.get(sym)
         return int(c) if c is not None else None
     return universe, shares_asof, cik_of
+
+
+_MOM_FOREIGN: list[frozenset[str] | None] = [None]     # the classification of mom_inputs' own read of the assets
+
+
+def mom_foreign() -> frozenset[str] | None:
+    """The foreign listings of the asset list (DEC-0088 rule c): those of the read mom_inputs made, else a fresh read.
+    None when neither is available: the scan then sizes every name as foreign (half), never as domestic."""
+    if _MOM_FOREIGN[0] is not None:
+        return _MOM_FOREIGN[0]
+    from wt.data.universe import ASSETS, foreign_symbols
+    try:
+        return foreign_symbols(pd.read_parquet(ASSETS))
+    except Exception:  # noqa: BLE001 — unknown, not domestic
+        return None
 
 
 # ---- Gap Hunter: the day's primary -------------------------------------------------------------------------------------
@@ -750,7 +848,7 @@ def _start(day: dt.date | None, poll_s: float, broker: Any, rest: Any, now_fn: C
         from wt.brokers.alpaca_paper import AlpacaPaperBroker    # asserts the paper-only lock
         from wt.data.alpaca import AlpacaREST
         broker = _connect(lambda: AlpacaPaperBroker(key_id=e[KEY_ID], secret=e[KEY_SECRET]), sleep)
-        rest = AlpacaREST(per_minute=150, key_id=e[KEY_ID], secret=e[KEY_SECRET])
+        rest = AlpacaREST(per_minute=DATA_PER_MINUTE, key_id=e[KEY_ID], secret=e[KEY_SECRET], reserve=DATA_RESERVE)
         _session(day, poll_s, broker, rest, clock, sleep, pager)
 
 
@@ -1021,7 +1119,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             **({"rank": p.rank, "size": p.size, **mom_fill_facts(p, p.entry_id, "buy", p.wt.get("ask0"))}
                if isinstance(p, MomPlan) else {}))
         if isinstance(p, MomPlan) and p.origin == "entry":
-            mday.on_entry(p.symbol)
+            mom_ents.append(p.symbol)
+            mom_rebuild()
 
     def mom_fill_facts(p: TradePlan, cid: str, side: str, ref: Any) -> dict[str, Any]:
         """A v2 order's broker fill: its time, price and quantity, and what it gave up against the quote it was
@@ -1041,14 +1140,14 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
 
     made: list[TradePlan] = []                                # plans created by this process today
     def mom_exit_price(sym: str) -> float | None:
-        """A watched exit "at the market": a limit at the bid less the pad, on a fresh quote (DEC-0086 "Orders")."""
+        """A watched exit "at the market": a limit at the bid less the pad, on a fresh bid (DEC-0086 "Orders"; fresh
+        as TapeRead.bid_fresh says). From 09:30 a market sale is sent only when this is not None."""
         try:
-            q = with_deadline(data.quote, sym)
+            tr = with_deadline(data.tape, sym)
         except Exception:  # noqa: BLE001 — no quote, no price: the exit is asked again at the next poll
             return None
-        if q is None or (pd.Timestamp(clock()) - q[2]).total_seconds() > guard.limits.max_quote_age_s:
-            return None
-        return sl.exit_limit(float(q[0]))
+        bid = tr.bid_fresh(clock(), guard.limits.max_quote_age_s)
+        return None if bid is None else sl.exit_limit(bid)
 
     oms: MultiOMS = (WatchedOMS(broker, guard=guard, context=context, persist=store.save, on_entry=on_entry,
                                 strategy=STRATEGY, sleep=sleep, clock=lambda: clock().timestamp(),
@@ -1060,6 +1159,22 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                      OMS(broker, guard=guard, context=context, persist=store.save, on_entry=on_entry,
                          strategy=STRATEGY, sleep=sleep, clock=lambda: clock().timestamp()))
     mday = sl.MomDay(budget=max(va.equity, 0.0) * sl.MOM_RISK_PCT / 100)    # the day's v2 limits; 1R in US$
+    # What the day's limits are built from: its v2 entries and its closes (P&L in US$), in order. A close is booked
+    # when its exit price is known, at the stop until then, and corrected when the fill is read (mom_rebuild).
+    mom_ents: list[str] = []
+    mom_closes: dict[str, tuple[str, float]] = {}
+
+    def mom_rebuild() -> None:
+        fresh = sl.MomDay(budget=mday.budget)
+        for sym in mom_ents:
+            fresh.on_entry(sym)
+        for sym, pnl in mom_closes.values():
+            fresh.on_close(sym, pnl)
+        vars(mday).update(vars(fresh))                        # in place: the closures hold this object
+
+    def mom_key(kind: str, p: TradePlan) -> str:
+        """A page key of one v2 trade: its attempt number and the day, never its symbol (pages are public)."""
+        return f"paper-s:{kind}:{p.attempt}:{day.isoformat()}"
 
     def nbbo(sym: str) -> list[float] | None:
         try:
@@ -1132,6 +1247,13 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                     so = None
                 if so is not None and so.filled_qty and so.avg_fill_price and so.stop_price:
                     more = {**more, "stop_fill": so.avg_fill_price, "stop_price": so.stop_price}
+            if isinstance(p, MomPlan) and attributed and priced and trade_day == day:
+                mom_closes[p.trade_id] = (p.symbol, (px - entry) * p.filled_qty)    # corrects a close at the stop
+                mom_rebuild()
+                for kind in ("exit-missed", "exit-halted", "exit-rejected", "stop-unconfirmed", "data-timeout"):
+                    pager.resolve(mom_key(kind, p), "Gap Hunter's exit is done",
+                                  "The trade whose exit was paged has closed. The session's journal (trade_closed) "
+                                  "has it.")
             if log("trade_closed", day=trade_day, trial=own, symbol=p.symbol,
                    entry=entry, exit=px, exit_price_estimated=estimated, exit_price_waited_s=waited_s, stop=stop0,
                    qty=p.filled_qty, R=r_mult,
@@ -1381,6 +1503,81 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             gap_rested[0] = (f"{plan.symbol}|" if rotate else "") + \
                 f"{plan.code}|{plan.signal_t}|{plan.trigger:.2f}|{plan.initial_stop:.2f}"
 
+    # ---- Gap Hunter v2's inputs, read before the `armed` row so that it, and its page, say whether entries are on.
+    # No universe or unreadable news: no entry (every name would fail as unread). No share counts: entries stay on
+    # under DEC-0086's unknown-float rule, and the owner is paged either way. ----
+    from wt.scanner import momentum as mom_rules
+    mscan: scan_s.MomScanner | None = None
+    mom_missing: list[str] = []
+    # Unreadable news is a passing blocker, not a refusal: every name would fail its buyout rule as unknown, so entries
+    # wait (`news_unreadable`) while it fails, and the poll reads it again once a minute (NEWS_PROBE_S deadline,
+    # after the exits) until a good read turns them back on.
+    news_down: list[bool] = [False]
+    news_at: list[dt.datetime | None] = [None]
+    news_syms: list[str] = []
+
+    def news_probe(now: dt.datetime, syms: list[str] | None = None, arming: bool = False) -> bool:
+        if syms is not None:
+            news_syms[:] = syms
+        if not news_syms or not prior_sessions:
+            return True
+        news_at[0] = now
+        try:
+            with_deadline(rest.news, news_syms, to_utc_iso(et(prior_sessions[-1], "16:00")), to_utc_iso(now),
+                          deadline_s=NEWS_PROBE_S)
+        except Exception as e:  # noqa: BLE001 — unread news fails every name's buyout rule as unknown
+            if not news_down[0]:
+                news_down[0] = True
+                log("news_unreadable", day=day, error=e.__class__.__name__, arming=arming,
+                    action="entries wait; read again each minute")
+                if role != "shadow":
+                    pager.fire(f"paper-s:news-down:{day.isoformat()}", "Gap Hunter v2: news unreadable, entries wait",
+                               "The news source could not be read, so every name would fail its buyout rule. New "
+                               "entries wait and the news is read again each minute until 10:00; exits are managed "
+                               "as usual.", 4)
+            return False
+        if news_down[0] or arming:                       # arming: a page left firing by an earlier start
+            if news_down[0]:
+                log("news_readable", day=day, action="entries on again")
+            news_down[0] = False
+            pager.resolve(f"paper-s:news-down:{day.isoformat()}", "Gap Hunter v2: news readable again",
+                          "The news source answered again; entries are back on.")
+        return True
+    if mom:
+        uni: list[str] = []
+        shares_asof: Callable[[str, dt.date, Any], float | None] | None = None
+        cik_of: Callable[[str], int | None] | None = None
+        try:
+            uni, shares_asof, cik_of = mom_inputs()
+        except Exception as e:  # noqa: BLE001 — no scan inputs: no entry; a position is still managed
+            mom_missing.append("universe")
+            refuse(f"Gap Hunter v2 scan inputs unavailable ({e.__class__.__name__}): data/daily/assets.parquet")
+        else:
+            if not uni:
+                mom_missing.append("universe")
+                refuse("the stock universe is empty (data/daily/assets.parquet)")
+            if shares_asof is None:
+                mom_missing.append("float_table")
+        news_ok: bool | None = None
+        if uni and prior_sessions:
+            news_ok = news_probe(clock(), uni[:1], arming=True)
+            if not news_ok:
+                mom_missing.append("news")
+        log("mom_inputs", day=day, universe=len(uni), float_table=shares_asof is not None, news=news_ok,
+            prior_sessions=len(prior_sessions), missing=mom_missing)
+        if uni and not prior_sessions:
+            refuse("no prior session in the market calendar")
+        elif uni:
+            mscan = scan_s.MomScanner(rest, day, prior_sessions, uni, clock, shares_asof=shares_asof, cik_of=cik_of,
+                                      foreign=mom_foreign())
+        lacking = [x for x in mom_missing if x != "news"]       # unreadable news has its own page, resolved on recovery
+        if lacking and role != "shadow":
+            pager.once_per_day("paper-s:v2-inputs", "Gap Hunter v2 armed with an input missing",
+                               "Missing at arming: " + ", ".join(page.word(x, MOM_INPUTS) for x in lacking)
+                               + ". Without the universe no entry is taken; without the share counts entries go on "
+                               "under the unknown-float rule. Exits are managed either way. The session's journal "
+                               "(mom_inputs, refuse_to_arm) says which.", 4)
+
     kill_on = killed()
     log("armed", day=day, trial=trial, entries_off=off, kill=kill_on, flatten=flatten_dt, symbols=len(symbols),
         resumed_plan=plan.trade_id if plan else None, held=[p.trade_id for p in held],
@@ -1401,9 +1598,10 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         close_out(p)
         traded = p.state == "closed" and bool(p.filled_qty)
         if isinstance(p, MomPlan):
-            if traded:
-                px = p.exit_fill_price if p.exit_fill_price is not None else p.stop
-                mday.on_close(p.symbol, (float(px) - float(p.avg_entry or px)) * p.filled_qty)
+            if traded and p.trade_id not in mom_closes:
+                # its sells cannot be read yet: counted at its stop for now; book() corrects it once the fill is read
+                mom_closes[p.trade_id] = (p.symbol, (float(p.stop) - float(p.avg_entry or p.stop)) * p.filled_qty)
+                mom_rebuild()
             plan, staged = None, None
             return
         if isinstance(p, GapPlan):
@@ -1481,6 +1679,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
 
     def gates(now: dt.datetime) -> list[str]:
         out = [f"entries_off:{r}" for r in off]
+        if news_down[0]:
+            out.append("news_unreadable")
         if kill_on:
             out.append("kill_file")
         if va.latched:
@@ -2087,45 +2287,48 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 oms.exit_now(p, None, reason=wt.stop_reason, market=True)
 
     # ---- Gap Hunter v2 (HYP-0076, DEC-0086): the minute scan, the entries, the watched exits ----------------------
-    from wt.scanner import momentum as mom_rules
-    mscan: scan_s.MomScanner | None = None
     mom_cands: list[mom_rules.Candidate] = []
+    mom_cands_at: list[pd.Timestamp | None] = [None]          # the minute the candidates were scanned for
     mom_minute: list[pd.Timestamp | None] = [None]
     mom_said: set[str] = set()                                # blocked signals already journaled, with their blockers
     mom_tally: dict[str, int] = {}                            # minutes by scan outcome, for session_end
-    mom_blind: dict[str, int] = {}                            # polls in a row a watched position had no fresh bid
+    mom_blind: dict[str, dt.datetime] = {}                    # since when a watched position has had no fresh bid
+    mom_unconfirmed: dict[str, dt.datetime] = {}              # since when a plan's bid sits at its stop unconfirmed
+    mom_cancel_said: set[str] = set()                         # plans whose unconfirmed entry cancel is journaled
+    mom_paged: set[str] = set()                               # one-off pages already sent this session
     mom_bars_at: dict[str, pd.Timestamp] = {}                 # the minute each held name's bars were last read
     mom_n = max((p.attempt for p in today if p.origin == "entry"), default=0)
+    scan_pool = cf.ThreadPoolExecutor(max_workers=1, thread_name_prefix="mom-scan") if mscan is not None else None
+    scan_job: dict[str, Any] = {}                             # the scan in flight: future, minute, time, deadline
+    scan_bad = [0]                                            # minute scans in a row that failed or overran
     if mom:
-        try:
-            uni, shares_asof, cik_of = mom_inputs()
-            log("mom_inputs", day=day, universe=len(uni), float_table=shares_asof is not None,
-                prior_sessions=len(prior_sessions))
-            if not uni:
-                refuse("the stock universe is empty (data/daily/assets.parquet)")
-            elif not prior_sessions:
-                refuse("no prior session in the market calendar")
-            else:
-                mscan = scan_s.MomScanner(rest, day, prior_sessions, uni, clock, shares_asof=shares_asof,
-                                          cik_of=cik_of)
-        except Exception as e:  # noqa: BLE001 — no scan inputs: no entry; a position is still managed
-            refuse(f"Gap Hunter v2 scan inputs unavailable ({e.__class__.__name__})")
-        for r in rows:                                        # the day's limits as the journal left them
+        # The day's limits as the journal left them, read after the startup book(): a close it journaled counts.
+        ents: list[str] = []
+        closes: dict[str, tuple[str, float]] = {}
+        for r in journal_rows():
             if str(r.get("trade_id", ""))[:10] != day.isoformat() and str(r.get("day", ""))[:10] != day.isoformat():
                 continue
             if r.get("event") == "entry_filled" and r.get("code") in sl.MOM_CODES:
-                mday.on_entry(str(r.get("symbol")))
+                ents.append(str(r.get("symbol")))
             elif r.get("event") == "trade_closed" and r.get("trial") == sl.MOM_TRIAL:
                 try:
-                    mday.on_close(str(r.get("symbol")), (float(r["exit"]) - float(r["entry"])) * float(r["qty"]))
+                    pnl = (float(r["exit"]) - float(r["entry"])) * float(r["qty"])
                 except (KeyError, TypeError, ValueError):
-                    mday.on_close(str(r.get("symbol")), -mday.budget)     # unknown: counted as a 1R loser
+                    pnl = -mday.budget                               # unknown: counted as a 1R loser
+                closes[str(r.get("trade_id"))] = (str(r.get("symbol")), pnl)
+        for k, v in mom_closes.items():
+            closes.setdefault(k, v)
+        mom_ents[:] = ents
+        mom_closes.clear()
+        mom_closes.update(closes)
+        mom_rebuild()
 
     pdt_cache: dict[str, Any] = {}
 
     def pdt_reading(now: dt.datetime) -> dict[str, Any]:
         """The account's equity, day-trade count and PDT flag, read at most once every 60 s, journaled once a
-        session as counts (`pdt_state`). An unreadable account is unknown, which never blocks an entry here."""
+        session as counts (`pdt_state`). An unreadable account is unknown, which never blocks an entry here. The
+        equity is the whole account's (the broker's PDT rule reads it), not the desk's US$600 book."""
         at = pdt_cache.get("at")
         if at is not None and (pd.Timestamp(now) - at).total_seconds() < PDT_READ_EVERY_S:
             return pdt_cache
@@ -2136,7 +2339,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             got = {"equity": None, "daytrade_count": None, "pdt": None}
         if "said" not in pdt_cache:
             log("pdt_state", day=day, daytrade_count=got["daytrade_count"], pattern_day_trader=got["pdt"],
-                equity_under_25k=None if got["equity"] is None else got["equity"] < sl.PDT_EQUITY)
+                account_equity_under_25k=None if got["equity"] is None else got["equity"] < sl.PDT_EQUITY)
             got["said"] = True
         pdt_cache.clear()
         pdt_cache.update({**got, "at": pd.Timestamp(now), "said": True})
@@ -2148,44 +2351,109 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         return (pd.Timestamp(now) - pd.Timedelta(seconds=SETTLE_S)).floor("min"), local.hour * 60 + local.minute, \
             local.second
 
-    def mom_scan(now: dt.datetime) -> None:
-        """Once a minute, 07:00 to 10:00: the whole market through the rules; the top three ranks are the candidates.
-        Journaled as counts and codes (`mom_scan`), never a symbol."""
+    def mom_scan_run(now: dt.datetime, soft: float, hard: float) -> tuple[Any, dict[str, Any], list[str]]:
+        """One minute scan, on the scan's own thread: its reads give up at `hard`; it ends itself at `soft`."""
         assert mscan is not None
-        minute, now_min, sec = mom_now(now)
+        with call_deadline(hard):
+            res, snaps = mscan.minute(now, soft)
+        return res, snaps, list(mscan.dropped)
+
+    def mom_scan_bad(minute: pd.Timestamp) -> None:
+        scan_bad[0] += 1
+        if scan_bad[0] == MOM_SCAN_PAGE_AFTER:
+            pager.fire(f"paper-s:scan-failed:{day.isoformat()}", "Gap Hunter v2's scan keeps failing",
+                       f"The last {page.count(scan_bad[0])} minute scans in a row failed or ran out of time, so "
+                       "names could be missed. Positions are still managed. The session's journal "
+                       "(mom_scan_failed, mom_scan_overrun) has each one.", 4)
+
+    def mom_scan_failed(minute: pd.Timestamp, error: str) -> None:
+        mom_cands.clear()
+        mom_tally["scan_failed"] = mom_tally.get("scan_failed", 0) + 1
+        log("mom_scan_failed", day=day, minute=minute.tz_convert(ET).strftime("%H:%M"), error=error)
+        mom_scan_bad(minute)
+
+    def mom_scan_collect(wait_s: float) -> None:
+        """Take the scan in flight once it has finished (waiting at most `wait_s`), and journal it."""
+        fut = scan_job.get("fut")
+        if fut is None:
+            return
+        minute: pd.Timestamp = scan_job["minute"]
+        try:
+            res, msnaps, dropped = fut.result(timeout=max(wait_s, 0.0))
+        except cf.TimeoutError:
+            return                                            # still running: taken at a later poll
+        except Exception as e:  # noqa: BLE001 — a failed scan: no candidate this minute
+            scan_job.clear()
+            mom_scan_failed(minute, e.__class__.__name__)
+            return
+        sn_now: dt.datetime = scan_job["now"]
+        scan_job.clear()
+        assert mscan is not None
+        mom_cands[:] = list(res.candidates)
+        mom_cands_at[0] = minute
+        allow({c.symbol for c in res.candidates})
+        key = "candidates" if res.candidates else ("qualifying" if res.qualifying else "none")
+        mom_tally[key] = mom_tally.get(key, 0) + 1
+        _, now_min, sec = mom_now(sn_now)
+        rules = []
+        for c in res.candidates:
+            b = mscan.bars.get(c.symbol)
+            live = mscan.live_inputs(c.symbol, msnaps.get(c.symbol), sn_now)
+            sig = sl.mom_signals(b, c.reading.last, (now_min, sec), **live) if b is not None and len(b) else {}
+            rules.append({"rank": c.rank, "size": c.size, **{k: v.row() for k, v in sig.items()}})
+        hhmm = minute.tz_convert(ET).strftime("%H:%M")
+        log("mom_scan", day=day, trial=trial, minute=hhmm, qualifying=len(res.qualifying), failed=res.failed,
+            notes=res.notes, candidates=rules, dropped=len(dropped))
+        if dropped:
+            # the scan reached its own deadline: these names were not read this minute (they fail as unread)
+            mom_tally["overrun"] = mom_tally.get("overrun", 0) + 1
+            log("mom_scan_overrun", day=day, minute=hhmm, dropped=dropped, soft_s=MOM_SCAN_SOFT_S)
+            mom_scan_bad(minute)
+            return
+        if scan_bad[0] >= MOM_SCAN_PAGE_AFTER:
+            pager.resolve(f"paper-s:scan-failed:{day.isoformat()}", "Gap Hunter v2's scan: ok",
+                          "A minute scan finished in time again.")
+        scan_bad[0] = 0
+
+    def mom_scan(now: dt.datetime, wait: bool) -> None:
+        """Once a minute, 07:00 to 10:00: the whole market through the rules on the scan's own thread; the top three
+        ranks are the candidates. Journaled as counts and codes (`mom_scan`), never a symbol. With nothing in play
+        the poll waits for it (up to its deadline); with a plan in play it waits at most MOM_SCAN_HELD_WAIT_S and
+        takes the result at a later poll, so a scan never holds up the watched stop."""
+        assert mscan is not None and scan_pool is not None
+
+        def wait_s() -> float:
+            left = float(scan_job["end"]) - time.monotonic() + 2.0 if scan_job else 0.0
+            return min(left, MOM_SCAN_IDLE_WAIT_S if wait else MOM_SCAN_HELD_WAIT_S)
+        if scan_job:
+            mom_scan_collect(wait_s())
+        minute, now_min, _ = mom_now(now)
         if minute == mom_minute[0] or pd.Timestamp(now).floor("min") != minute:
             return
         if not sl.MOM_START_MIN <= now_min < sl.MOM_EXTENDED_LAST_MIN:
             return
         mom_minute[0] = minute
-        try:
-            res, _ = with_deadline(mscan.minute, now, deadline_s=45.0)
-        except Exception as e:  # noqa: BLE001 — a failed scan: no candidate this minute
-            mom_cands.clear()
-            mom_tally["scan_failed"] = mom_tally.get("scan_failed", 0) + 1
-            log("mom_scan_failed", day=day, minute=minute.tz_convert(ET).strftime("%H:%M"), error=e.__class__.__name__)
+        if scan_job:                                          # the last one is still running, past its deadline
+            mom_scan_failed(minute, "previous_scan_running")
             return
-        mom_cands[:] = list(res.candidates)
-        allow({c.symbol for c in res.candidates})
-        key = "candidates" if res.candidates else ("qualifying" if res.qualifying else "none")
-        mom_tally[key] = mom_tally.get(key, 0) + 1
-        rules = []
-        for c in res.candidates:
-            b = mscan.bars.get(c.symbol)
-            sig = sl.mom_signals(b, c.reading.last, (now_min, sec)) if b is not None and len(b) else {}
-            rules.append({"rank": c.rank, "size": c.size, **{k: v.row() for k, v in sig.items()}})
-        log("mom_scan", day=day, trial=trial, minute=minute.tz_convert(ET).strftime("%H:%M"),
-            qualifying=len(res.qualifying), failed=res.failed, notes=res.notes, candidates=rules)
+        t0 = time.monotonic()
+        scan_job.update(fut=scan_pool.submit(mom_scan_run, now, t0 + MOM_SCAN_SOFT_S, t0 + MOM_SCAN_DEADLINE_S),
+                        minute=minute, now=now, end=t0 + MOM_SCAN_DEADLINE_S)
+        mom_scan_collect(wait_s())
 
     def mom_entries(now: dt.datetime) -> None:
-        """Each poll with nothing in play: the scan when a minute has closed, then the highest-ranked candidate
-        whose trigger is live on its last trade, with no veto and no day-limit lockout, takes the entry."""
-        if mscan is None or plan is not None:
-            return                                            # in play: the poll is the watched stop's, never a scan's
-        mom_scan(now)
-        if plan is not None or not mom_cands:
+        """Each poll: the scan when a minute has closed (journaled with a plan in play too, so every minute has its
+        row), then, with nothing in play, the highest-ranked candidate whose trigger is live on its last trade, with
+        no veto and no day-limit lockout, takes the entry. The decision reads the clock again after the scan."""
+        if mscan is None:
             return
+        mom_scan(now, wait=plan is None)
+        if plan is not None:
+            return                                            # one position at a time: no new entry while in play
+        now = clock()                                         # the decision's own time, not the poll's
         minute, now_min, sec = mom_now(now)
+        if not mom_cands or mom_cands_at[0] != minute:
+            return                                            # no candidates scanned for this minute
         block = mday.day_block(now_min)
         if block:
             said = f"day|{block}"
@@ -2201,6 +2469,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         except Exception as e:  # noqa: BLE001 — no prices: no entry this poll
             log("mom_price_failed", error=e.__class__.__name__)
             return
+        now = clock()
+        minute, now_min, sec = mom_now(now)
         for c in mom_cands:
             if mday.name_block(c.symbol):
                 continue
@@ -2208,7 +2478,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             b = mscan.bars.get(c.symbol)
             if sn is None or b is None or not len(b):
                 continue
-            want = sl.mom_choose(sl.mom_signals(b, sn.last, (now_min, sec)))
+            want = sl.mom_choose(sl.mom_signals(b, sn.last, (now_min, sec), **mscan.live_inputs(c.symbol, sn, now)))
             if want is not None:
                 mom_place(c, want, b, sn, now, minute)
                 return                                        # the highest-ranked live trigger takes the entry
@@ -2221,8 +2491,11 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         sym = c.symbol
         key = f"{sym}|{want.code}|{want.trigger:.2f}|{want.stop:.2f}"
         blockers = gates(now)
-        if pd.Timestamp(b.t.iloc[-1]) != minute - pd.Timedelta(minutes=1):
-            blockers.append("stale_bar")                      # no print in the minute just ended: treated as halted
+        newest, ended = pd.Timestamp(b.t.iloc[-1]), minute - pd.Timedelta(minutes=1)
+        # No bar for the minute just ended: a halt, or a minute without a trade (the bar feed has no bar for one).
+        # A trade since that minute ended says the name is trading; with none it is treated as halted.
+        if newest != ended and not (newest < ended and sn.traded_at is not None and sn.traded_at >= minute):
+            blockers.append("stale_bar")
         try:
             q = with_deadline(data.quote, sym)
         except Exception:  # noqa: BLE001 — unknown fails the spread rule below
@@ -2243,7 +2516,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             blockers.append("pdt_guard")                      # a 4th day trade could be refused, exits included
             if "pdt_guard" not in mom_said:
                 mom_said.add("pdt_guard")
-                log("pdt_guard", day=day, daytrade_count=pdt.get("daytrade_count"), equity_under_25k=True)
+                log("pdt_guard", day=day, daytrade_count=pdt.get("daytrade_count"), account_equity_under_25k=True)
         row: dict[str, Any] = {"day": day, "symbol": sym, "trial": trial, "code": want.code, "rank": c.rank,
                                "signal_t": minute, "nbbo": [q[0], q[1]] if q else None, "quote_age_s": quote_age,
                                "trigger": want.trigger, "stop": want.stop, "last": sn.last,
@@ -2255,10 +2528,16 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 blockers.append("clock_skew")
             else:
                 pager.resolve("paper-s:clock-skew", "Sleeve S clock check: ok", "Clock skew is back in range.")
-        qty, limit, factor = 0, 0.0, mday.size_factor(c.size)
+        qty, limit, factor = 0, 0.0, mday.size_factor(c.size, foreign=c.foreign)   # DEC-0088 rule c
         cash_capped = False
         if not blockers and q is not None and not sl.mom_risk_ok(float(q[1]), want.stop):
             blockers.append("risk_bounds")                    # measured from the ask the entry pays, not the trigger
+        if not blockers and q is not None and not sl.bid_over_stop(float(q[0]), want.stop):
+            blockers.append("bid_at_stop")                    # DEC-0088 choice f
+        if not blockers and q is not None:                    # DEC-0088 rule a: daily room, on the ask the entry pays
+            room = sl.mom_room_ok(float(q[1]), want.stop, mscan.daily_room(sym) if mscan is not None else None)
+            if room is not True:
+                blockers.append("room_unknown" if room is None else "no_room")
         if not blockers and q is not None:
             limit = sl.entry_limit(float(q[1]))
             qty = sl.mom_shares(va.equity, factor, float(q[1]), want.stop, limit, va.settled_cash,
@@ -2316,8 +2595,57 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         store.save(p)
         return st
 
-    def mom_manage(p: MomPlan, now: dt.datetime) -> None:
-        """The v2 plan in play: an unfilled entry ends after 60 s; a position is exited by DEC-0086's exits."""
+    def mom_stop_bid(p: MomPlan, stop: float, bid: float | None, tr: TapeRead, now: dt.datetime) -> float | None:
+        """The bid the stop is decided on. A bid at or under the stop counts only when confirmed: a trade at or under
+        the stop in the last STOP_CONFIRM_TRADE_S, or a spread no wider than STOP_CONFIRM_SPREAD_X times the spread
+        at the entry. A stub bid far under the last trade (4.50 x 6.02 on a $6 name) is not a stop: it is journaled
+        (`stop_unconfirmed`, once a spell; paged the first time for the plan) and read again at the next poll. A
+        last trade at or under the stop confirms at any age, and a bid that stays at or under the stop for
+        STOP_UNCONFIRMED_HONOUR_S is honoured anyway: a quiet wide quote never holds the stop off."""
+        if bid is None:
+            return None                                       # blind: the spell of an unconfirmed stop goes on
+        if bid > stop + 1e-9:
+            mom_unconfirmed.pop(p.trade_id, None)
+            return bid
+        trade_age = (pd.Timestamp(now) - tr.trade_t).total_seconds() if tr.trade_t is not None else None
+        # the last trade is the current price at any age: one at or under the stop confirms it
+        by_trade = tr.last is not None and tr.last <= stop + 1e-9
+        spread0 = max(float(p.spread or 0.0), 0.01)
+        by_spread = tr.ask is not None and tr.ask - bid <= STOP_CONFIRM_SPREAD_X * spread0 + 1e-9
+        if by_trade or by_spread:
+            mom_unconfirmed.pop(p.trade_id, None)
+            return bid
+        since = mom_unconfirmed.setdefault(p.trade_id, now)
+        if since == now:
+            log("stop_unconfirmed", trade_id=p.trade_id, symbol=p.symbol, code=p.code, stop=stop, bid=bid,
+                ask=tr.ask, last=tr.last, last_age_s=None if trade_age is None else round(trade_age, 1),
+                spread0=spread0)
+            if mom_key("stop-unconfirmed", p) not in mom_paged:
+                mom_paged.add(mom_key("stop-unconfirmed", p))
+                pager.fire(mom_key("stop-unconfirmed", p), "Gap Hunter's bid is at its stop, unconfirmed",
+                           "The bid is at or under a watched stop but neither the last trade nor the spread confirms "
+                           "it. The stop is honoured if it holds for 20 seconds. The session's journal "
+                           "(stop_unconfirmed) names the trade.", 4)
+        if (now - since).total_seconds() >= STOP_UNCONFIRMED_HONOUR_S:
+            log("stop_honoured_unconfirmed", trade_id=p.trade_id, symbol=p.symbol, code=p.code, stop=stop, bid=bid,
+                ask=tr.ask, last=tr.last, held_s=round((now - since).total_seconds(), 1))
+            mom_unconfirmed.pop(p.trade_id, None)
+            return bid
+        return None
+
+    def mom_cancelled(p: MomPlan, why: str) -> None:
+        """Journal an entry cancel; one whose cancel is not confirmed yet (asked again each poll) once a plan."""
+        if p.state == "entry_working":
+            if p.trade_id in mom_cancel_said:
+                return
+            mom_cancel_said.add(p.trade_id)
+        log("entry_cancelled", trade_id=p.trade_id, symbol=p.symbol, why=why, filled=p.filled_qty,
+            state=p.state, code=p.code)
+
+    def mom_manage(p: MomPlan, now: dt.datetime, fast: bool = False) -> None:
+        """The v2 plan in play: an unfilled entry ends after 60 s; shares, whole or part of the entry, are exited by
+        DEC-0086's exits. `fast`: a watch poll between full polls (no bar read; the stop on a fresh read)."""
+        minute, now_min, _ = mom_now(now)
         if p.state == "entry_working":
             why = None
             if pd.Timestamp(now) >= pd.Timestamp(p.expires):
@@ -2328,44 +2656,49 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 why = "latched"
             if why is not None:
                 oms.cancel_entry_remainder(p)
-                log("entry_cancelled", trade_id=p.trade_id, symbol=p.symbol, why=why, filled=p.filled_qty,
-                    state=p.state, code=p.code)
+                mom_cancelled(p, why)
                 if p.state == "aborted":
                     bump(why)
-        if p.state not in ACTIVE_POSITION:
+        if p.state not in ACTIVE_POSITION and not (p.state == "entry_working" and p.filled_qty > 0):
             return
-        minute, now_min, _ = mom_now(now)
-        q = None
+        if not fast and mscan is not None and mom_bars_at.get(p.symbol) != minute:
+            try:
+                with_deadline(mom_bars, p.symbol, now, deadline_s=MOM_HELD_BARS_S)
+                mom_bars_at[p.symbol] = minute
+            except Exception:  # noqa: BLE001 — older bars: the bar rules wait, the stop does not
+                pass
+        # The quote and the last trade, read together and last: nothing slow sits between this read and the stop.
         try:
-            q = with_deadline(data.quote, p.symbol)
+            tr = with_deadline(data.tape, p.symbol)
         except Exception:  # noqa: BLE001
-            q = None
-        fresh = q is not None and (pd.Timestamp(now) - q[2]).total_seconds() <= guard.limits.max_quote_age_s
-        bid = float(q[0]) if fresh and q is not None else None
+            tr = TapeRead(None, None, None, None, None)
+        bid = tr.bid_fresh(now, guard.limits.max_quote_age_s)
         if bid is None:
-            mom_blind[p.trade_id] = mom_blind.get(p.trade_id, 0) + 1
-            if mom_blind[p.trade_id] == 1:
+            since = mom_blind.setdefault(p.trade_id, now)
+            if since == now:
                 log("watch_blind", trade_id=p.trade_id, symbol=p.symbol)
-            if mom_blind[p.trade_id] * poll_s >= QUOTE_OUTAGE_PAGE_S:
-                pager.once_per_day("paper-s:data-timeout", "Gap Hunter has no quotes for an open position",
-                                   "Its stop is watched on the bid and the bid has been unreadable for 2 minutes. "
-                                   "The session's journal (watch_blind) names the trade.", 4)
+            if (now - since).total_seconds() >= QUOTE_OUTAGE_PAGE_S and mom_key("data-timeout", p) not in mom_paged:
+                mom_paged.add(mom_key("data-timeout", p))
+                pager.fire(mom_key("data-timeout", p), "Gap Hunter has no quotes for an open position",
+                           "Its stop is watched on the bid and the bid has been unreadable for 2 minutes. "
+                           "The session's journal (watch_blind) names the trade.", 4)
         else:
             mom_blind.pop(p.trade_id, None)
-        last = None
-        if mscan is not None:
-            try:
-                snaps = with_deadline(scan_s.fetch_snapshots, rest, [p.symbol], deadline_s=10.0)
-                sn = scan_s.parse_mom_snapshot(snaps.get(p.symbol), day, mscan.prev)
-                last = sn.last if sn is not None else None
-            except Exception:  # noqa: BLE001 — the bid still decides the stop
-                last = None
-            if mom_bars_at.get(p.symbol) != minute:
-                try:
-                    with_deadline(mscan.refresh_bars, [p.symbol], now, deadline_s=20.0)
-                    mom_bars_at[p.symbol] = minute
-                except Exception:  # noqa: BLE001 — older bars: the bar rules wait, the stop does not
-                    pass
+        last = tr.last
+        if p.state == "entry_working":
+            # Part of the entry has filled and the rest still works: the watched stop and 10:00 apply to the shares
+            # held. When either fires, the rest of the entry is cancelled (confirmed) and the shares go out below.
+            if now_min >= sl.MOM_FLAT_MIN:
+                why = "time_1000"
+            else:
+                sb = mom_stop_bid(p, p.stop, bid, tr, now)
+                why = "stop" if sb is not None and sb <= p.stop + 1e-9 else None
+            if why is None:
+                return
+            oms.cancel_entry_remainder(p)
+            mom_cancelled(p, why)
+            if p.state not in ACTIVE_POSITION:
+                return                                        # the cancel is not confirmed: asked again next poll
         b = mscan.bars.get(p.symbol) if mscan is not None else None
         if b is None:
             b = pd.DataFrame(columns=["t", "o", "h", "l", "c", "v"])
@@ -2375,7 +2708,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         st = mom_state(p, last, now)
         if st is None:
             return
-        act = sl.mom_exit_step(st, pd.Timestamp(now), now_min, bid, last, b)
+        act = sl.mom_exit_step(st, pd.Timestamp(now), now_min, mom_stop_bid(p, st.stop, bid, tr, now), last, b)
         p.wt["mx"] = asdict(st)
         store.save(p)
         if act is None:
@@ -2405,30 +2738,76 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             bid=bid, last=last)
         mom_send_exit(p, reason, bid, now_min)
 
+    def mom_bars(sym: str, now: dt.datetime) -> None:
+        assert mscan is not None
+        with priority_calls():                                # a held name's bars: never starved by the scan
+            mscan.refresh_bars([sym], now)
+
     def mom_send_exit(p: MomPlan, reason: str, bid: float | None, now_min: int) -> None:
         """One exit try for a v2 position, escalated by the tries it has missed (DEC-0086 note of 2026-12-02): from
         09:30 two missed limits and then a market sell, and at 10:00 a market sell at once; before 09:30 the pad
-        widens 1x, 2x, then 3x, and the owner is paged after the third miss. Each step is journaled."""
+        widens 1x, 2x, then 3x, and the owner is paged after the third miss. Each step is journaled.
+
+        Nothing is sent without a fresh bid, not even at the market: a halted, crossed or stale name is never sold
+        blind. The try waits (`exit_waiting_quote`), is asked again at the next poll and is never a miss; a sale due
+        at the market that waits pages once. An exit the broker refuses is a miss (`exit_rejected`), paged after
+        EXIT_REJECT_PAGE_AFTER."""
         misses = int(p.wt.get("misses", 0))
         how, k = sl.exit_try(misses, now_min, reason)
-        before = p.exit_id
+        if bid is None:
+            if p.wt.get("waiting") != how:                    # once a spell (and when the sale becomes due at market)
+                log("exit_waiting_quote", trade_id=p.trade_id, code=p.code, reason=reason, misses=misses, due=how,
+                    pad_k=k if how == "limit" else None)
+                p.wt["waiting"] = how
+                store.save(p)
+            if how == "market" and mom_key("exit-halted", p) not in mom_paged:
+                mom_paged.add(mom_key("exit-halted", p))
+                pager.fire(mom_key("exit-halted", p), "Gap Hunter cannot sell: no fresh quote",
+                           "An exit is due at the market but the name shows no fresh quote (a halt, or a crossed or "
+                           "stale quote), so no blind market sale is sent. The runner asks again every poll. The "
+                           "session's journal (exit_waiting_quote) names the trade.", 5)
+            return
+        p.wt.pop("waiting", None)
+        n_log, before = len(p.log), p.exit_id
         if how == "market":
             px = None
             oms.exit_now(p, None, reason=reason, market=True)
-        elif bid is None:
-            px = None
-            oms.exit_now(p, None, reason=reason, market=True)  # priced by the watched OMS on a fresh bid, or not sent
         else:
             px = sl.exit_limit_k(bid, k)
             oms.exit_now(p, px, reason=reason)
+        notes = [x for x in p.log[n_log:] if isinstance(x, list) and x]
+        rejected = next((str(x[-1]) for x in notes if x[0] == "exit_rejected"), None)
+        not_sent = next((str(x[-1]) for x in notes if x[0] == "exit_not_sent"), None)
         sent = bool(p.exit_id) and p.exit_id != before
-        if sent:
+        if sent and rejected is None:
             try:
-                sent = sl.exit_reached(with_deadline(oms.b.get_order, p.exit_id, deadline_s=5.0))
+                o = with_deadline(oms.b.get_order, p.exit_id, deadline_s=5.0)
             except Exception:  # noqa: BLE001 — unknown: not counted as a miss (the next try is the same, never wider)
+                o = None
+                sent = False
+            if o is not None and o.status == OrderStatus.REJECTED:
+                rejected = "rejected by the broker after it was sent"
+            elif not sl.exit_reached(o):
                 sent = False
         if sent:
             p.wt.setdefault("bids", {})[p.exit_id] = bid           # the quote the try was decided on
+        if rejected is not None:
+            misses += 1
+            rejects = int(p.wt.get("rejects", 0)) + 1
+            p.wt["misses"], p.wt["rejects"] = misses, rejects
+            log("exit_rejected", trade_id=p.trade_id, code=p.code, reason=reason, misses=misses, rejects=rejects,
+                how=how, pad_k=k, limit=px, why=rejected[:300])
+            if rejects == EXIT_REJECT_PAGE_AFTER:
+                pager.fire(mom_key("exit-rejected", p), "Gap Hunter's exit is being refused",
+                           "The broker has refused an exit three times. The runner keeps asking with the price "
+                           "widened. The session's journal (exit_rejected) names the trade and the reason.", 5)
+            store.save(p)
+            return
+        if not_sent is not None:
+            log("exit_waiting_quote", trade_id=p.trade_id, code=p.code, reason=reason, misses=misses, due=how,
+                pad_k=k if how == "limit" else None, why=not_sent[:300])
+            store.save(p)
+            return
         if sent and (how == "market" or k > 1):
             log("exit_escalation", trade_id=p.trade_id, code=p.code, reason=reason, misses=misses, how=how,
                 pad_k=k, limit=px)
@@ -2437,7 +2816,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             p.wt["misses"] = misses
             log("exit_missed", trade_id=p.trade_id, code=p.code, reason=reason, misses=misses, how=how, pad_k=k)
             if misses == sl.EXIT_PAGE_AFTER and now_min < sl.MOM_OPEN_VETO_MIN:
-                pager.fire("paper-s:exit-missed", "Gap Hunter's exit is not filling",
+                pager.fire(mom_key("exit-missed", p), "Gap Hunter's exit is not filling",
                            "A pre-market exit has missed three times with the price widened each time. The runner "
                            "keeps asking; no stop rests at the broker before the open. The session's journal "
                            "(exit_missed) names the trade.", 5)
@@ -2448,6 +2827,12 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
     quote_down: dict[str, dt.datetime] = {}                   # each open plan's first failed quote read in a row
     quote_paged: set[str] = set()                             # plans whose current quote outage has paged
     bare_polls: dict[str, int] = {}                           # polls in a row each plan's position had no resting stop
+    full_due: list[dt.datetime | None] = [None]               # when the next full poll is due
+
+    def mom_watching() -> bool:
+        """A v2 plan holds shares (a position, or part of a working entry): its stop is watched every 2 s."""
+        return isinstance(plan, MomPlan) and plan.filled_qty > 0 and \
+            (plan.state in ACTIVE_POSITION or plan.state == "entry_working")
     while True:
         now = clock()
         if now < start_dt:
@@ -2455,6 +2840,17 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             continue
         if now >= close_dt:
             break
+        if mom_watching() and full_due[0] is not None and now < full_due[0]:
+            # Between full polls: the watched stop alone, decided on a bid read just before it (DEC-0086's stop is
+            # watched, not resting). No account, reconcile or scan work here: those stay at the full poll.
+            assert isinstance(plan, MomPlan)
+            try:
+                mom_manage(plan, now, fast=True)
+            except Exception as e:  # noqa: BLE001 — the next full poll protects and manages it
+                log("loop_error", error=repr(e)[:300], where="watch")
+            sleep(MOM_WATCH_POLL_S)
+            continue
+        full_due[0] = now + dt.timedelta(seconds=poll_s)
         try:
             if killed() != kill_on:
                 kill_on = not kill_on
@@ -2550,6 +2946,10 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                     log("scan_failed", error=e.__class__.__name__)
             # ---- entries ----
             if mom:
+                local = pd.Timestamp(now).tz_convert(ET)
+                if (news_down[0] and plan is None and local.hour * 60 + local.minute < sl.MOM_FLAT_MIN
+                        and (news_at[0] is None or (now - news_at[0]).total_seconds() >= 60)):
+                    news_probe(now)        # nothing held, an entry still possible: at most NEWS_PROBE_S once a minute
                 mom_entries(now)
             elif gap:
                 if watch:
@@ -2576,7 +2976,10 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                                    "the session's journal (loop_error) has each error.", 5)
         else:
             loop_errs[0] = 0
-        sleep(poll_s)
+        sleep(MOM_WATCH_POLL_S if mom_watching() else poll_s)
+
+    if scan_pool is not None:
+        scan_pool.shutdown(wait=False, cancel_futures=True)  # a scan still running ends at its own deadline
 
     # ---- after the close ----
     if isinstance(oms, WatchedOMS):

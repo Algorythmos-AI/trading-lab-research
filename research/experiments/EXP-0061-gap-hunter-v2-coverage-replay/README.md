@@ -57,3 +57,36 @@ and its cache is deleted before the full run.
 
 Reports carry counts, reason codes and ids only. They never carry a symbol, a price, a headline, a setup name or any
 of the trader's result fields (AGENTS.md, "Data classes").
+
+## 2026-12-02: the run
+
+- **SHA:** integration `0b9f683f` (DEC-0088, #792), plus the `--shard k/n` flag this pull request adds to the
+  script. #793 changes no qualification, ranking or trigger function, so the result stands for the release.
+- **Run:** 6 shards side by side on the Mac, about 55 minutes, 24,844 market-data requests and 671 SEC
+  requests (SIP, the lab's data key). The scratch cache was deleted by `summary`.
+- **Deviation from config.yaml:** each of the 6 shards ran with its own 900-a-minute limiter, so the run as a whole
+  could exceed the registered 1,000-a-minute cap at a peak (its average was about 450 a minute; the data plan allows
+  10,000). The flag now divides the cap across the shards. Nothing in the counts depends on the request rate.
+- **Days:** 157 sessions. One session (2026-06-18) failed its data read twice (HTTP error) and is not in
+  the counts.
+- **His in-window names:** 222. Under the rule as amended by DEC-0088:
+  - 4 qualified at his entry minute; 1 of those ranked in the top three; none both
+    ranked and triggered (`c_and_b` 0).
+  - The first failing reason: the price and +30% prefilter 131 (53 under +30%,
+    24 outside $2-20, 26 with no print at that minute,
+    28 other); no fresh news item in the 24 hours (DEC-0088 rule d) 47;
+    unknown RVOL 24; float 9; the rest under 5 each.
+- **Whole market:** candidates in 489 of 23757 scanned minutes;
+  names listed that he did not trade on 7 sessions.
+
+### Reading against the go rule
+
+The switch-on plan of 2026-12-02 asked that at least about a third of his in-window names be listed, or a mechanical
+fault be ruled out first; the run lists about 2%. The reasons are the rule's own thresholds, not a reading fault: most of his names were under +30% or
+outside $2-20 at the minute he entered, or had no news item in the archive in the 24 hours before. Two codes could
+be replay artefacts and are not settled here: `prefilter_no_print` (the replay's snapshot at that minute had no
+trade) and `prefilter_other` (passes price and change on the raw close but is not in today's asset list, most likely
+a listing that has since gone). Neither applies to a live session, which reads the current list and live snapshots.
+
+No threshold is changed on this result (DEC-0088; the pre-registration rule). It means v2 will list few names and
+trade rarely; the owner decides the switch-on with that known. EXP-0059's 30 trades or 20 sessions still decide it.
