@@ -1,7 +1,8 @@
 # DEC-0088: Gap Hunter v2 amended before its first session: room to resistance, the leader, foreign listings, fresh news
 
-- **Status: PROPOSED (2026-12-02).** The owner accepts it by merging the pull request that carries it. It takes
-  effect on the host with the release that carries the code, and only together with that code.
+- **Status: ACCEPTED on 2026-12-02.** The owner accepted it by merging the pull request that carried it (#792, merged
+  at the owner's instruction in chat: "merge on my behalf", then "merge them up"). It takes effect on the host with the
+  release that carries the code, and only together with that code.
 - **What it settles:** four rules of the method that DEC-0086 left out, added to Gap Hunter v2's frozen rule, and five
   execution choices the record and its code left open.
 - **What it changes:**

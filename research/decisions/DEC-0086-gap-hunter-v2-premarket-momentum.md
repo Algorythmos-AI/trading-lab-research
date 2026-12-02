@@ -249,3 +249,24 @@ DEC-0088 (proposed 2026-12-02; the owner accepts it by merging) amends "The rule
 It adds four of the method's own rules: room to daily resistance, the leader check, half size for foreign listings, and fresh
 news before 09:30. It also records five execution choices. HYP-0076 keeps its id, and family S its total. No result of
 this rule was seen. Once DEC-0088 is accepted, "the rule" here means this record as amended by DEC-0088.
+
+### 2026-12-02: execution fixes after the code audit (#793), applied before the switch date
+
+An audit of the v2 code before its first session found ways a position could be left unwatched or sold blind. #793
+fixes them. Three of the fixes change when the stop and the entry fire, so they are recorded here. They change no rule,
+threshold or score, and no result of this rule was seen.
+
+- **A stub bid is not a stop.** A bid at or under the stop counts when a last trade at or under the stop confirms it
+  (at any age), or when the quoted spread is at most 3x the spread at entry. A bid that stays at or under the stop for
+  20 s without that confirmation is honoured anyway, and the owner is paged the first time a trade's stop goes
+  unconfirmed.
+- **An exit's quote is fresh** when the quote or the last trade is within the quote-age limit, because a thin
+  pre-market book can hold one quote for longer than that. The entry rule is unchanged.
+- **A minute with no print is not a stale bar** when the name has traded since that minute.
+- The others are execution only. The stop is decided every 2 s while v2 holds shares. A part-filled entry is watched
+  and its remainder cancelled before the shares are sold. No sale, market sale included, is sent without a fresh bid,
+  and a halted name at 10:00 pages. The 09:30 vetoes use the time the entry is decided. The scan runs on its own thread
+  inside a deadline. The day's limits are rebuilt after the startup booking, at real fill prices. The arming checks
+  page when an input is missing. News that cannot be read makes new entries wait (every name would fail its buyout
+  and fresh-news rules as unknown), pages, and is read again once a minute until 10:00; entries resume when it answers.
+

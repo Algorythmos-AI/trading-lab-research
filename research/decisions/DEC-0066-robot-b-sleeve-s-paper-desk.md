@@ -334,3 +334,18 @@ How it takes effect:
   journal across the switch".
 - A latch the rule has already set stays in the virtual account file as it is. The code does not clear it. Only a
   decision record clears it, as section 4 says.
+
+### 2026-12-02: HYP-0076 (Gap Hunter v2) is switched on in place of HYP-0072
+
+The owner switched Gap Hunter v2 on in chat on 2026-12-02, after an audit of its code and the fixes that followed
+(#786, #790, #793), DEC-0088's amendments, and EXP-0061's coverage replay. `S.switched_on` is `[HYP-0076]`; HYP-0072 is
+closed (DEC-0076 note of 2026-12-02) and HYP-0070 stays paused.
+
+- The rule is DEC-0086 as amended by DEC-0088, on DEC-0085's corrected universe.
+- The book, its limits and the day stop are this record's, unchanged. The stop rule (section 4) counts only HYP-0076's
+  closed trades from 2026-12-02, as the note above says: `S.stop_rule.counts: {trial: HYP-0076, since: 2026-12-02}`.
+- 2026-12-02 is the New York session date of the first session it may run. If that session runs without the release
+  deployed or without DEC-0085's data steps, the runner trades the rule only from the session that has both; the
+  `since` date stays, because no HYP-0076 trade can be journaled before then.
+- It takes effect once released to `main`, deployed, and the units reinstalled (the 06:50 New York start).
+

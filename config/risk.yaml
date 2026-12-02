@@ -33,13 +33,17 @@ S:
   # HYP-0071 (Gap Hunter, DEC-0068) switched on by the owner on 2026-11-22 (DEC-0066 note of that date), and replaced
   # by HYP-0072 (its rotation, DEC-0076) on 2026-11-25 (DEC-0076 and DEC-0066 notes of that date). HYP-0070 stays
   # paused: a session runs one trial, and with more than one listed it places no entry.
-  switched_on: [HYP-0072]
+  # HYP-0076 (Gap Hunter v2, DEC-0086 as amended by DEC-0088) switched on in place of HYP-0072 by the owner on
+  # 2026-12-02 (DEC-0066 note of that date).
+  switched_on: [HYP-0076]
   # The stop rule (DEC-0066 section 4), on sleeve S's own journal.
   stop_rule:
     decision: DEC-0066
     cum_r_max_loss: -6.0
     review_at_trades: 30
     stop_date: 2027-03-31
+    # Only HYP-0076's closed trades from its switch-on date count (DEC-0066 note of 2026-12-02, "Count v2 only").
+    counts: {trial: HYP-0076, since: 2026-12-02}
   execution_stops:               # DEC-0073 section 1: faults that latch the desk across sessions (wt.risk.execution_stops)
     decision: DEC-0073
     unprotected_polls: 2          # X3: polls in a row with no resting stop
