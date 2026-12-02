@@ -16,6 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { newYork, shortDate, sydney } from "@/lib/format";
 import { rCurve } from "@/lib/r-curve";
 import {
+  dayBlockWords,
   dayRail,
   eventWords,
   freshnessOf,
@@ -148,9 +149,53 @@ export function PositionPanel({ live }: { live: Live | null }) {
 
 // ---------------------------------------------------------------- the pick and its rules
 
+function RuleList({ rules, v2 }: { rules: Live["rules"]; v2: boolean }) {
+  return (
+    <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" aria-label="Entry rules this minute">
+      {rules.map((r) => {
+        const w = ruleWords(r.why, r.rule);
+        return (
+          <li key={r.rule} data-rule={r.rule} data-rule-why={r.why ?? ""} className={cn("grid gap-1 rounded-lg border px-3 py-2.5", r.why === "ok" && "border-info/50 bg-info-soft")}>
+            <span className="font-mono text-sm font-semibold">{r.rule}</span>
+            <span className={cn("text-sm", TONE_TEXT[w.tone])}>{w.words}</span>
+            {r.trigger !== null || r.stop !== null ? (
+              <span className="text-muted-foreground font-mono text-xs tabular-nums">
+                {v2 ? "trigger" : "buy"} {price(r.trigger)} · stop {price(r.stop)}
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Gap Hunter v2 (HYP-0076): the newest minute scan, its candidates by rank and the top name's two entries. */
+function ScanPanel({ live }: { live: Live }) {
+  const v = live.v2!;
+  const block = dayBlockWords(v.dayBlock);
+  return (
+    <Panel
+      title="This minute's scan and its entries"
+      icon={Layers}
+      means="Every minute from 07:00 New York the whole market is checked against Gap Hunter v2's rules. The top three qualifying names by % change are its candidates; m1 (first pullback) and m2 (level break) are its two entries on the top name. A live trigger takes the entry at once: no order rests before it."
+    >
+      <div className="grid gap-4" data-gap-v2-scan={v.minute ?? ""}>
+        <p className="text-sm">
+          {v.qualifying ?? "?"} name{v.qualifying === 1 ? "" : "s"} qualified at {v.minute ?? "?"} New York · {v.candidates.length} candidate{v.candidates.length === 1 ? "" : "s"}
+          {v.candidates.some((c) => c.size !== null && c.size < 1) ? " (one at half size: its float is unknown)" : ""} · {v.entries ?? 0} entr{v.entries === 1 ? "y" : "ies"} today.
+        </p>
+        {block ? <p className="text-muted-foreground text-sm">No new entry: {block}.</p> : null}
+        {live.rules.length > 0 ? <RuleList rules={live.rules} v2 /> : <p className="text-muted-foreground text-xs">No candidate this minute.</p>}
+      </div>
+    </Panel>
+  );
+}
+
 export function PickPanel({ live }: { live: Live | null }) {
   const pick = live?.pick ?? null;
   const rules = live?.rules ?? [];
+  if (live?.v2) return <ScanPanel live={live} />;
   return (
     <Panel
       title="Today's name and its rules"
@@ -177,22 +222,7 @@ export function PickPanel({ live }: { live: Live | null }) {
             <p className="text-sm">No name was picked: {pickWhy(pick.why)}.</p>
           )}
           {rules.length > 0 ? (
-            <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" aria-label="Entry rules this minute">
-              {rules.map((r) => {
-                const w = ruleWords(r.why);
-                return (
-                  <li key={r.rule} data-rule={r.rule} data-rule-why={r.why ?? ""} className={cn("grid gap-1 rounded-lg border px-3 py-2.5", r.why === "ok" && "border-info/50 bg-info-soft")}>
-                    <span className="font-mono text-sm font-semibold">{r.rule}</span>
-                    <span className={cn("text-sm", TONE_TEXT[w.tone])}>{w.words}</span>
-                    {r.trigger !== null || r.stop !== null ? (
-                      <span className="text-muted-foreground font-mono text-xs tabular-nums">
-                        buy {price(r.trigger)} · stop {price(r.stop)}
-                      </span>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
+            <RuleList rules={rules} v2={false} />
           ) : pick.symbol ? (
             <p className="text-muted-foreground text-xs">No rule has reported this session yet.</p>
           ) : null}
@@ -425,10 +455,10 @@ export function HowItWorks() {
         <BookOpen aria-hidden className="size-4" /> How Gap Hunter works
       </summary>
       <ol className="mt-3 grid max-w-prose list-decimal gap-2 pl-5 text-sm">
-        <li>Before the open it reads the morning pool: the stocks gapping up, from a scan of the whole market.</li>
-        <li>It filters them, ranks what passes, and picks one name for the day. The tier-2 names are the ranked runners-up.</li>
-        <li>From the open, four entry rules (e1 to e4) each check the name every minute. A rule that is ready rests a buy order with its own stop.</li>
-        <li>Once filled, it sells part at the first target and moves the stop to break-even, and it is flat by the close.</li>
+        <li>From 07:00 New York, every minute, it checks the whole market: up at least 30%, $2 to $20, at least five times its usual volume for the time of day, a small float, a tight spread and above VWAP.</li>
+        <li>The top three by % change are its candidates. On them, two entries (m1, a first pullback; m2, a level break) wait for a trade through their trigger, with vetoes that hold them back.</li>
+        <li>An entry is a limit buy just over the ask, allowed before the open, and is cancelled if it has not filled in a minute. One trade at a time, at most four a day.</li>
+        <li>Pre-market takes limit orders only, so no stop rests at the broker: the robot watches the stop on the bid itself. It sells half at the first target, moves the stop to the entry, trails the rest, and is flat by 10:00.</li>
         <li>
           Its brakes: a kill switch, daily loss limits, execution safety stops, and a stop rule that ends the trial at its loss limit. A brake stops new entries; exits are
           always managed.

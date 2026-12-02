@@ -165,3 +165,35 @@ def test_the_live_block_is_valid_against_the_published_contract(tmp_path):
     v = live(tmp_path, day_rows(), plan)
     san = publish.Sanitizer(lambda x: x, None, strict=False)
     assert san.apply(publish.ALLOW["gap_hunter"], v) == v
+
+
+# ---- Gap Hunter v2 (HYP-0076, DEC-0086): the newest minute scan, in counts and codes ---------------------------------
+def test_the_v2_scan_reaches_the_block_as_counts_and_codes(tmp_path):
+    j = tmp_path / "smallcap_journal.jsonl"
+    write_journal(j, [
+        {"ts": "2026-12-03T12:00:00+00:00", "event": "armed", "day": "2026-12-03", "trial": "HYP-0076"},
+        {"ts": "2026-12-03T12:46:10+00:00", "event": "mom_scan", "day": "2026-12-03", "trial": "HYP-0076",
+         "minute": "07:46", "qualifying": 4, "failed": {"rvol": 9}, "notes": {},
+         "candidates": [{"rank": 1, "size": 1.0, "m1": {"why": "ok", "trigger": 5.71, "stop": 5.62},
+                         "m2": {"why": "no_pattern"}},
+                        {"rank": 2, "size": 1.0, "m1": {"why": "waiting"}, "m2": {"why": "veto_macd"}}]},
+        {"ts": "2026-12-03T12:46:20+00:00", "event": "entry_filled", "trade_id": "2026-12-03-S-ABC-1",
+         "symbol": "ABC", "code": "m1"},
+        {"ts": "2026-12-03T12:50:00+00:00", "event": "trade_closed", "trial": "HYP-0076", "day": "2026-12-03",
+         "trade_id": "2026-12-03-S-ABC-1", "booked": True, "R": 1.2, "symbol": "ABC", "code": "m1",
+         "reason": "under_prior_low"},
+        {"ts": "2026-12-03T13:10:00+00:00", "event": "mom_day_block", "day": "2026-12-03", "why": "give_back"},
+    ])
+    risk = tmp_path / "risk.yaml"
+    risk.write_text("S:\n  switched_on: [HYP-0076]\n")
+    v = publish.gap_hunter_view(journal=j, state_dir=tmp_path / "smallcap", risk_yaml=risk)
+    assert v["enabled"] is True and v["sessions"] == 1 and v["trades"] == 1 and v["total_r"] == 1.2
+    assert v["v2"] == {"minute": "07:46", "qualifying": 4, "candidates": [{"rank": 1, "size": 1.0},
+                                                                            {"rank": 2, "size": 1.0}],
+                       "entries": 1, "day_block": "give_back"}
+    assert v["rules"] == [{"rule": "m1", "why": "ok", "trigger": 5.71, "stop": 5.62},
+                          {"rule": "m2", "why": "no_pattern", "trigger": None, "stop": None}]
+    assert [c["code"] for c in v["closed"]] == ["m1"]
+    assert "mom_day_block" in [t["event"] for t in v["timeline"]]
+    san = publish.Sanitizer(lambda x: x, None, strict=False)
+    assert san.apply(publish.ALLOW["gap_hunter"], v) == v

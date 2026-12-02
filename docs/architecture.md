@@ -79,11 +79,11 @@ security model are in [dashboard/README.md](../dashboard/README.md).
 | `core` | Shared types, the New York clock, config and `.env` loading, the paper-only lock (`safety.py`), client order ids, hash-chained ledgers, the desks list | nothing |
 | `data` | Alpaca market data and its parquet cache, corporate actions, EDGAR, the universe, the feed guard (`feeds.py`) | core |
 | `signals` | Causal indicators, bar alignment, patterns, the frozen research setups | core, backtest, scanner |
-| `scanner` | Pre-market features, the pool, frozen ranking, Gap Hunter's selection | core, data, ops, signals |
+| `scanner` | Pre-market features, the pool, frozen ranking, Gap Hunter's selection and Gap Hunter v2's minute scan rules (`momentum.py`) | core, data, ops, signals |
 | `backtest` | The one-minute simulator, management policies, portfolio, stats and the deflated Sharpe ratio | core, data, ops, signals |
 | `risk` | The pre-trade guard (`pretrade.py`), the options guard, virtual accounts and latches, stop rules | core, analytics, backtest |
 | `brokers` | The broker interface; Alpaca paper adapters (`paper=True`), a read-only reader, sim, shadow and cancel-only brokers | core |
-| `oms` | Order managers: the single-position OMS, the multi-leg one Gap Hunter uses, the options OMS | core, brokers, risk |
+| `oms` | Order managers: the single-position OMS, the multi-leg one Gap Hunter uses, its watched-stop variant for pre-market trading (`watched.py`), the options OMS | core, brokers, risk |
 | `live` | The paper runners: `runner_s` (Gap Hunter), `runner_o` (the clone), `runner_b` (retired); live setups; replay | most packages |
 | `options` | The options desk: pricing, levels, the clone's setups, selection stages, Radar selection, editions, the pages' documents | core, data, backtest, oms, ops, risk |
 | `lab` | The options lab's tape recorder, archive and reads (DEC-0060) | core, data, options |
