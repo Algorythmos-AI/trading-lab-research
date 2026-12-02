@@ -341,6 +341,13 @@ def test_daily_room_level_and_blue_sky():
     assert sl.mom_room_ok(7.50, 7.40, d) is True
 
 
+def test_a_fifty_session_listing_with_no_high_over_the_entry_is_blue_sky():
+    young = sl.DailyRoom(None, tuple([4.0] * 50))                  # no 200-day SMA, every prior high under the entry
+    assert sl.daily_room_level(5.71, young) is None
+    assert sl.mom_signal("m1", bars(m1_rows()), 5.71, T8, daily=young).why == "ok"
+    assert sl.mom_signal("m1", bars(m1_rows()), 5.71, T8, daily=sl.DailyRoom(None, (5.80,))).why == "no_room"
+
+
 def test_unknown_daily_bars_are_room_unknown():
     assert sl.mom_room_ok(5.71, 5.62, None) is None
     assert sl.mom_signal("m1", bars(m1_rows()), 5.71, T8).why == "room_unknown"

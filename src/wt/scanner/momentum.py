@@ -19,8 +19,6 @@ A name qualifies when every rule holds, in the record's order (each failure has 
              also the name with an unknown float, which the record admits at rank 1
   back_side  not (the day's high made before 07:00 and the price more than 25% under it)
   vwap       the price at or above the session VWAP from 04:00
-  room       DEC-0088 rule a needs the name's daily chart: `room_unknown` when its split-adjusted daily bars are missing
-             or too short for a 200-day SMA (the room itself is checked per entry, in setups_live)
   news       before 09:30 only (DEC-0088 rule d): at least one item in the 24 hours before this minute in DEC-0081's
              store. `news_unknown`: the news could not be read, so the name fails (never passes silently); the runner
              pages on that code in `Scan.failed`. From 09:30 there is no news condition (DEC-0086 owner reading 3)
@@ -65,7 +63,7 @@ NEWS_UNTIL_MIN = 9 * 60 + 30        # ... needed before 09:30 only
 TOP_N = 3
 EPS = 1e-9
 
-RULES = ("price", "change", "rvol", "volume", "float", "spread", "buyout", "offering", "back_side", "vwap", "room", "news")
+RULES = ("price", "change", "rvol", "volume", "float", "spread", "buyout", "offering", "back_side", "vwap", "news")
 
 
 @dataclass(frozen=True)
@@ -93,7 +91,6 @@ class Reading:
     vwap: float
     minute: int
     fresh_news: bool | None
-    room_known: bool
     foreign: bool = False
 
     @property
@@ -152,8 +149,6 @@ def failures(r: Reading) -> list[str]:
         out.append("back_side")
     if r.last < r.vwap - EPS:
         out.append("vwap")
-    if not r.room_known:
-        out.append("room_unknown")
     if r.minute < NEWS_UNTIL_MIN:
         if r.fresh_news is None:
             out.append("news_unknown")

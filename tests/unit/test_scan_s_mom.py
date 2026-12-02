@@ -256,12 +256,14 @@ def test_a_leader_failing_a_rule_sits_the_scan_out():
     assert res.candidates == () and res.notes.get("leader_spread") == 1
 
 
-def test_a_name_without_daily_bars_fails_room_unknown():
+def test_a_leader_without_room_or_with_room_unknown_keeps_the_minute_live():
     snaps = {"K": ss.MomSnap(6.5, 5.0, 6.49, 6.51)}
-    sc = StubScanner(snaps, {"K": 5.0})
-    sc.daily_ = {"K": None}
-    res, _ = sc.minute(pd.Timestamp(ts(DAY, "08:00")).to_pydatetime())
-    assert res.candidates == () and res.failed == {"room_unknown": 1}
+    for daily in (None, DailyRoom(6.55, (6.6,))):                 # unknown, and resistance 5 cents over the price
+        sc = StubScanner(snaps, {"K": 5.0})
+        sc.daily_ = {"K": daily}
+        res, _ = sc.minute(pd.Timestamp(ts(DAY, "08:00")).to_pydatetime())
+        assert [c.symbol for c in res.candidates] == ["K"] and res.failed == {} and "leader_failed" not in res.notes
+        assert sc.live_inputs("K", None, pd.Timestamp(ts(DAY, "08:00")))["daily"] == daily   # the entries decide
 
 
 def test_daily_room_from_split_adjusted_prior_sessions():
@@ -270,7 +272,9 @@ def test_daily_room_from_split_adjusted_prior_sessions():
                         "c": [4.0] * 59 + [5.0] * 201 + [99.0], "h": [9.0] * 8 + [6.0] * 252 + [99.0]})
     d = ss.daily_room(adj, DAY)                                    # today's row is not read
     assert d.sma200 == pytest.approx(5.0) and len(d.highs) == 252 and max(d.highs) == 6.0
-    assert ss.daily_room(adj.iloc[:150], DAY) is None              # under 200 sessions: unknown
+    young = ss.daily_room(adj.iloc[-51:], DAY)                     # 50 prior sessions: no SMA, the highs it has
+    assert young.sma200 is None and len(young.highs) == 50
+    assert ss.daily_room(adj.iloc[-1:], DAY) is None                # today's row only: no prior bar, unknown
     assert ss.daily_room(adj[["t", "c"]], DAY) is None and ss.daily_room(None, DAY) is None
 
 

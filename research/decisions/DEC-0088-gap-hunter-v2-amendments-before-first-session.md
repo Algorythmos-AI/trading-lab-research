@@ -42,13 +42,17 @@ published 2026 sessions that DEC-0086 used (the owner's notes, kept privately). 
 ### a. Room to daily resistance (an entry rule)
 
 - The level is the nearer, above the entry, of:
-  1. the 200-day SMA of the split-adjusted daily closes, prior sessions only;
-  2. the nearest prior daily high above the entry over the last 252 sessions (split basis, today excluded).
+  1. the 200-day SMA of the split-adjusted daily closes, prior sessions only, when 200 or more prior sessions exist
+     (otherwise it is left out);
+  2. the nearest prior daily high above the entry over the last 252 sessions, or over whatever history exists (split
+     basis, today excluded).
 - No entry unless (level − entry) ≥ 2 × (entry − stop). If neither is above the entry, it is blue sky and passes.
 - The intraday high and the next half or whole dollar are not resistance under this rule.
 - The daily bars are the ones the scanner already reads for each name's day context (about 400 days, split-adjusted).
-  If they are missing, or hold fewer than 200 prior sessions, the room is unknown: the name fails `room_unknown`. It
-  is counted with the scan's failures and never passes silently.
+  A recent listing with no prior high above the entry is blue sky and passes. Only a missing or unreadable daily read
+  (no prior bar at all) leaves the room unknown: the entry is refused as `room_unknown`, never passed silently.
+- Room is an **entry** check, not a scan rule. It never fails a name in the scan, so a leader with no room, or with
+  room unknown, is still the qualified leader: the minute does not sit out, the leader just cannot be entered.
 - It is checked on the trigger when the signal is read (`no_room`), and again on the ask the entry pays when the order
   is decided (`no_room` blocker), as DEC-0086's code does for the risk bounds.
 - **Revision, 2026-12-02 (before merge).** The first draft of this record read room on the intraday chart (the day's
@@ -132,9 +136,10 @@ rule, threshold or score above. No result of v2 was seen.
 
 ## The risk it takes
 
-- **Names without 200 prior sessions fail `room_unknown`.** Recent listings, and names whose daily history the feed
-  does not hold, cannot trade. Many small-cap movers are recent listings. The journal counts the minutes this rule
-  fails a name.
+- **Recent listings are read on less history.** Under 200 prior sessions there is no 200-day SMA, and the highs are
+  those the listing has. Many small-cap movers are recent listings, and most read as blue sky.
+- **A name with no daily read at all cannot be entered** (`room_unknown`, journaled as a blocker). It can still lead
+  and qualify.
 - **Room on the daily chart is coarse.** A gapper up +30% or more is often above every prior daily high in the last
   year, so it reads as blue sky. The rule mostly bites on names still under a recent daily high or the 200-day SMA.
 - **Split adjustment.** The levels are only as good as the feed's split adjustment (DEC-0085).
@@ -153,11 +158,12 @@ rule, threshold or score above. No result of v2 was seen.
 
 One unit test or more per rule and choice:
 - `tests/unit/test_mom_setups.py`: daily room (a prior daily high, the 200-day SMA, blue sky, unknown, and the
-  intraday high not counted), bid over the stop, worst-fill size, foreign halving, MACD seed and undefined
+  intraday high not counted, a 50-session listing as blue sky), bid over the stop, worst-fill size, foreign halving, MACD seed and undefined
   MACD, m2 level and live volume, red volume and the auction bar.
-- `tests/unit/test_momentum_scan.py`: news before and after 09:30, news unknown, the leader, `room_unknown`.
+- `tests/unit/test_momentum_scan.py`: news before and after 09:30, news unknown, the leader.
 - `tests/unit/test_scan_s_mom.py`: the forming volume, the news read, the seed, foreign names, the leader on the split
-  basis, the daily levels from prior sessions, and a name without them.
+  basis, the daily levels from prior sessions (a 50-session listing included), and a leader without room that keeps
+  the minute live.
 - `tests/unit/test_runner_s_mom.py`: a replayed day under a prior daily high takes no entry.
 
 ## Disclosure (what was seen before this record)

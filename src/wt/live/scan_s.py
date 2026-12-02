@@ -199,8 +199,9 @@ class Universe:
 #                    there an item created in the 24 hours before it? A failed read is unknown (`news_unknown`)
 #   foreign          the asset list's name (universe.foreign_symbols, DEC-0088 rule c), passed in as `foreign`
 #   daily room       DEC-0088 rule a: from the same split-adjusted daily bars, prior sessions only, the 200-day SMA of
-#                    the closes and the highs of the last 252 sessions (setups_live.DailyRoom). Missing or under 200
-#                    sessions: unknown, and the name fails `room_unknown`
+#                    the closes (200 sessions or more only) and the highs of up to the last 252 sessions
+#                    (setups_live.DailyRoom). No bars at all: unknown, and the entries say `room_unknown`. An entry
+#                    check, not a scan rule: it never fails a name here
 #   MACD seed        the previous session's one-minute closes, 04:00-20:00, split-adjusted to today's basis, read with
 #                    the day context (DEC-0088 choice e). A failed read leaves no seed
 #   the leader       DEC-0088 rule b ranks every prefiltered name. A name that leads on its raw previous close and has
@@ -429,17 +430,19 @@ class MomName:
 
 def daily_room(adj: pd.DataFrame | None, day: dt.date) -> Any:
     """A name's daily resistance (DEC-0088 rule a) from its split-adjusted daily bars before `day`: the 200-day SMA of
-    the closes and the highs of the last 252 sessions. None when the bars are missing or under 200 sessions."""
+    the closes (left out under 200 sessions) and the highs of up to the last 252 sessions. None only when there is no
+    prior daily bar to read."""
     from wt.live.setups_live import ROOM_HIGHS_N, ROOM_SMA_N, DailyRoom
     if adj is None or not len(adj) or "h" not in adj or "c" not in adj:
         return None
     b = adj.assign(date=pd.to_datetime(adj.t, utc=True).dt.tz_convert(ET).dt.date).sort_values("date")
     b = b[b.date < day].drop_duplicates("date", keep="last")
     c, h = np.asarray(b.c, float), np.asarray(b.h, float)
-    if len(c) < ROOM_SMA_N or not np.all(np.isfinite(c[-ROOM_SMA_N:])):
+    if not len(c):
         return None
+    sma = float(c[-ROOM_SMA_N:].mean()) if len(c) >= ROOM_SMA_N and np.all(np.isfinite(c[-ROOM_SMA_N:])) else None
     highs = tuple(float(x) for x in h[-ROOM_HIGHS_N:] if np.isfinite(x))
-    return DailyRoom(float(c[-ROOM_SMA_N:].mean()), highs)
+    return DailyRoom(sma, highs)
 
 
 def seed_closes(bars: pd.DataFrame | None) -> np.ndarray:
@@ -647,7 +650,6 @@ class MomScanner:
             off: bool | None = None
             bo: bool | None = False
             fr: bool | None = True                    # not read: the name fails on today's bars already
-            rk = True                                 # likewise
             prev_close = ctx.prev_close if ctx is not None and ctx.prev_close is not None else sn.prev_close
             if s in early and ctx is not None and ctx.prev_close is not None:
                 win = window_volumes(ctx.base, self.sessions[-mom.RVOL_SESSIONS:], now_min)
@@ -656,12 +658,11 @@ class MomScanner:
                 base = features.adjust_pm_volume(base, ctx.splits, self.day)
                 rvol = mom.rvol_tod(vol, [float(x) for x in base.pm_volume]) if len(ctx.base) else None
                 fl, off, bo, fr = ctx.float_shares, ctx.offering, buy.get(s), fresh.get(s)
-                rk = ctx.daily is not None
             return mom.Reading(symbol=s, last=last, prev_close=prev_close, volume=vol, dollar_volume=dvol,
                                rvol=rvol, float_shares=fl, bid=sn.bid, ask=sn.ask, buyout=bo,
                                offering_recent=off, hod=max(hod, last),
                                hod_min=hod_min if hod >= last else now_min,
-                               vwap=vw if vw is not None else float("inf"), minute=now_min, fresh_news=fr, room_known=rk,
+                               vwap=vw if vw is not None else float("inf"), minute=now_min, fresh_news=fr,
                                foreign=self.foreign is None or s in self.foreign)   # unknown: half size
         readings = {s: reading(s) for s in syms}
         for _ in range(MOM_LEADER_TRIES):             # DEC-0088 rule b: rank the leader on the split basis

@@ -695,8 +695,9 @@ def gap_stage(symbol: str, attempt: int, order: GapOrder, bars: pd.DataFrame, da
 #     price - $0.01) is the level being broken, so its trigger is live. With no live price, the newest close is used.
 #   * room to resistance is read on the DAILY chart (DEC-0088 rule a): the nearer, over the entry, of the 200-day SMA of
 #     the split-adjusted prior closes and the nearest prior daily high over the last 252 sessions; no entry unless it
-#     is at least 2R away, and none over the entry is blue sky. The intraday high is not resistance. Unknown daily
-#     bars: `room_unknown`. Checked on the trigger here and again on the ask in the runner (`mom_room_ok`).
+#     is at least 2R away, and none over the entry is blue sky. The SMA is left out under 200 prior sessions; the highs
+#     are read over whatever history exists. The intraday high is not resistance. No daily read: `room_unknown`. Room
+#     is an entry check, never a scan rule. Checked on the trigger here and again on the ask in the runner (`mom_room_ok`).
 #   * MACD (DEC-0088 choice e): its EMAs run over the previous session's closes (the seed) then today's; while fewer
 #     than 35 closes exist it is undefined, and an undefined MACD is not a veto.
 #   * the 09:30 opening-auction bar is not read by the red-volume veto (DEC-0088 choice i).
@@ -801,14 +802,14 @@ def macd_hist(closes: np.ndarray, seed: np.ndarray | None = None) -> float | Non
 @dataclass(frozen=True)
 class DailyRoom:
     """A name's daily-chart resistance (DEC-0088 rule a), from split-adjusted prior sessions only: the 200-day SMA of
-    the closes, and the daily highs of the last 252 sessions."""
-    sma200: float
+    the closes (None under 200 sessions), and the daily highs of the last 252 sessions (or as many as exist)."""
+    sma200: float | None
     highs: tuple[float, ...]
 
 
 def daily_room_level(entry: float, d: DailyRoom) -> float | None:
     """The nearer, over the entry, of the 200-day SMA and the nearest prior daily high; None: blue sky."""
-    over = [x for x in (d.sma200, *d.highs) if x > entry + 1e-9]
+    over = [x for x in (d.sma200, *d.highs) if x is not None and x > entry + 1e-9]
     return min(over) if over else None
 
 
