@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import threading
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -326,10 +327,17 @@ def offering_recent(filings: Any, since: pd.Timestamp, until: pd.Timestamp) -> b
 
 
 def sec_get(cik: int) -> Any:
-    """The SEC submissions JSON of one CIK, or None. One try, short timeouts: a live scan never waits on backoff."""
+    """The SEC submissions JSON of one CIK, or None. One try, short timeouts: a live scan never waits on backoff, and
+    inside a caller's deadline (`alpaca.call_deadline`) the timeouts are cut to the time left."""
     import requests
+
+    from wt.data.alpaca import time_left
+    left = time_left()
+    if left is not None and left <= 0.5:
+        return None
+    cap = 8.0 if left is None else max(min(8.0, left - 0.25), 0.25)
     try:
-        r = requests.get(f"{SEC_SUBMISSIONS}CIK{int(cik):010d}.json", headers=SEC_UA, timeout=(3.05, 8.0))
+        r = requests.get(f"{SEC_SUBMISSIONS}CIK{int(cik):010d}.json", headers=SEC_UA, timeout=(min(3.05, cap), cap))
     except requests.RequestException:
         return None
     return r.json() if r.status_code == 200 else None
@@ -343,6 +351,10 @@ class MomName:
     splits: Any                          # corpactions.SplitFactors
     float_shares: float | None
     offering: bool | None
+
+
+class ScanLate(Exception):
+    """The scan's own deadline passed between two reads (MomScanner.minute's `end`): it ends with what it has."""
 
 
 @dataclass
@@ -363,6 +375,12 @@ class MomScanner:
     bars: dict[str, pd.DataFrame] = field(default_factory=dict)
     scans: int = 0
     lock: Any = field(default_factory=threading.Lock)
+    sec_cache: dict[int, Any] = field(default_factory=dict)     # CIK -> submissions JSON, read once a session
+    dropped: list[str] = field(default_factory=list)            # names the last scan's deadline cut short
+    end: float | None = None                                    # the running scan's own deadline (time.monotonic)
+
+    def late(self) -> bool:
+        return self.end is not None and time.monotonic() >= self.end
 
     @property
     def prev(self) -> dt.date:
@@ -377,7 +395,15 @@ class MomScanner:
         from wt.core.clock import et, to_utc_iso
         new = [s for s in syms if s not in self.names]
         for i in range(0, len(new), MOM_CONTEXT_GROUP):
-            self._context_group(new[i:i + MOM_CONTEXT_GROUP], et, to_utc_iso)
+            try:
+                if self.late():
+                    raise ScanLate
+                self._context_group(new[i:i + MOM_CONTEXT_GROUP], et, to_utc_iso)
+            except (ScanLate, TimeoutError):
+                # the deadline: the names left have no context this minute (unread, so they fail as unknown) and
+                # are read first next minute; nothing half-read is stored
+                self.dropped += new[i:]
+                return
 
     def _context_group(self, new: list[str], et: Any, to_utc_iso: Any) -> None:
         start = to_utc_iso(et(self.day - dt.timedelta(days=MOM_DAILY_DAYS), "00:00"))
@@ -411,7 +437,13 @@ class MomScanner:
             off: bool | None = None
             cik = self.cik_of(s) if self.cik_of is not None else None
             if cik is not None:
-                got = self.sec(cik)
+                got = self.sec_cache.get(cik)
+                if got is None:
+                    if self.late():
+                        raise ScanLate                    # never stored as "unknown" for the day: read next minute
+                    got = self.sec(cik)
+                    if got is not None:
+                        self.sec_cache[cik] = got
                 off = offering_recent(got, since, pd.Timestamp(self.clock())) if got is not None else None
             base = pm[pm.symbol == s].reset_index(drop=True) if len(pm) else pd.DataFrame(columns=["t", "v"])
             self.names[s] = MomName(prev_close, base, sf, fl, off)
@@ -454,14 +486,18 @@ class MomScanner:
                     heads[s].append(str(n["headline"]))
         return {s: best_catalyst_spec(heads[s])[1] == "buyout_offer" for s in syms}
 
-    def minute(self, now: dt.datetime) -> tuple[Any, dict[str, MomSnap]]:
+    def minute(self, now: dt.datetime, end: float | None = None) -> tuple[Any, dict[str, MomSnap]]:
         """One scan at `now`: (momentum.Scan, the prefilter's snapshots). Raises when a read fails, or while an
-        earlier scan that ran past its deadline is still running: the caller journals it and scans next minute."""
+        earlier scan is still running: the caller journals it and scans next minute. `end` (time.monotonic): the
+        scan's own deadline, checked between reads. Past it the scan ends with what it has; the names it could not
+        read are in `dropped` and fail this minute's rules as unread."""
         if not self.lock.acquire(blocking=False):
             raise RuntimeError("the previous scan is still running")
         try:
+            self.end, self.dropped = end, []
             return self._minute(now)
         finally:
+            self.end = None
             self.lock.release()
 
     def _minute(self, now: dt.datetime) -> tuple[Any, dict[str, MomSnap]]:
@@ -486,7 +522,11 @@ class MomScanner:
                  and not (hod_min < mom.BACK_SIDE_BEFORE_MIN and snaps[s].last < max(hod, snaps[s].last)
                           * (1 - mom.BACK_SIDE_DROP))}
         self._context(sorted(early))
-        buy = self._buyouts(sorted(early), now) if early else {}
+        if early and self.late():
+            self.dropped = sorted(set(self.dropped) | early)      # no news read: every one fails as unknown
+            buy: dict[str, bool | None] = {}
+        else:
+            buy = self._buyouts(sorted(early), now) if early else {}
         readings = []
         for s in syms:
             if s not in facts:

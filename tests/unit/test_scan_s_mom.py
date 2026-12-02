@@ -110,6 +110,54 @@ def test_the_baseline_reaches_ten_and_the_offering_window_is_thirty_sessions_wit
     win = dict(ss.window_volumes(sc.names["A"].base, sessions[-20:], 9 * 60 + 45))
     assert win[sessions[-1]] == 100.0 * (5 * 60 + 45)                        # 04:00 to 09:45, past the open
     sc.names.clear()
+    sc.sec_cache.clear()                                                     # a new session's read
     seen["at"] = ts(sessions[-29], "12:00")                                  # the 30th
     sc._context(["A"])
     assert sc.names["A"].offering is True
+
+
+def test_fix7_a_scan_past_its_deadline_drops_the_names_left_and_stores_nothing_half_read():
+    import time
+    sessions = list(pd.bdate_range("2024-01-15", periods=35).date)
+    day = sessions.pop()
+    calls = []
+
+    def sec(cik):
+        calls.append(cik)
+        return {"filings": {"recent": {"form": [], "acceptanceDateTime": []}}}
+    sc = ss.MomScanner(FakeRest(sessions), day, sessions, ["A"], lambda: pd.Timestamp(ts(day, "08:00")).to_pydatetime(),
+                       cik_of=lambda s: 1, sec=sec)
+    sc.end = time.monotonic() - 1.0
+    sc._context(["A"])
+    assert sc.dropped == ["A"] and "A" not in sc.names and calls == []
+    sc.end, sc.dropped = None, []
+    sc._context(["A"])
+    assert sc.names["A"].offering is False and calls == [1]
+    sc.names.clear()
+    sc._context(["A"])                                       # the same CIK again: read once a session
+    assert calls == [1]
+
+
+def test_fix7_the_sec_read_sits_inside_the_callers_deadline(monkeypatch):
+    import time
+
+    import requests
+
+    from wt.data.alpaca import call_deadline
+    seen = []
+
+    class R:
+        status_code = 200
+
+        def json(self):
+            return {}
+
+    def get(url, headers=None, timeout=None):
+        seen.append(timeout)
+        return R()
+    monkeypatch.setattr(requests, "get", get)
+    with call_deadline(time.monotonic() + 2.0):
+        ss.sec_get(1)
+    with call_deadline(time.monotonic() + 0.1):
+        assert ss.sec_get(1) is None                         # no time left: not even tried
+    assert len(seen) == 1 and seen[0][1] <= 2.0
