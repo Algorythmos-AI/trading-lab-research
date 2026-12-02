@@ -111,3 +111,74 @@ def test_a_plan_it_does_not_watch_keeps_a_resting_stop_and_ordinary_exits(tmp_pa
     assert [o.type for o in b.own_sells("ABC")] == ["stop"]                     # re-protected with a stop
     sale = next(o for o in b.orders.values() if o.side == "sell" and o.type != "stop")
     assert (sale.type, sale.extended_hours, sale.limit_price) == ("limit", True, 5.70)   # fills before the open
+
+
+def test_an_exit_never_sent_takes_no_order_id(tmp_path):
+    """Fix 9: with no fresh price the watched exit is not sent, and it takes no id, counts toward no cap and joins
+    no sell list (before, every refused try spent an id and piled into sell_ids)."""
+    b, oms = rig(tmp_path, price=None)
+    p = held(b, oms)
+    seq = p.seq
+    for _ in range(3):
+        assert not oms.exit_now(p, None, reason="stop", market=True)
+    assert p.seq == seq and p.sell_ids == [] and p.exit_id == "" and p.state == "in_position"
+    assert [x[0] for x in p.log].count("exit_not_sent") == 3
+
+
+def test_a_broker_refused_exit_is_noted_and_its_id_spent(tmp_path):
+    from wt.brokers.base import BrokerRejected
+    b, oms = rig(tmp_path, price=5.70)
+    p = held(b, oms)
+    real = b.place
+
+    def refuse(order):
+        if order.side == "sell":
+            raise BrokerRejected("insufficient qty")
+        return real(order)
+    b.place = refuse
+    seq = p.seq
+    assert not oms.exit_now(p, 5.70, reason="stop")
+    assert p.seq == seq + 1 and p.sell_ids == [p.exit_id] and p.state == "in_position"
+    assert p.log[-2][0] == "exit_rejected" and "insufficient qty" in p.log[-2][-1]
+
+
+def test_no_blind_market_sale_from_the_open(tmp_path):
+    """Fix 3: from 09:30 a watched market exit is sent only on a fresh quote; a halted name waits."""
+    b, oms = rig(tmp_path, price=None)
+    oms.regular_hours = lambda: True
+    p = held(b, oms)
+    assert not oms.exit_now(p, None, reason="time_1000", market=True)
+    assert b.own_sells("ABC") == [] and p.sell_ids == []
+    oms.exit_price = lambda s: 5.70
+    oms.exit_now(p, None, reason="time_1000", market=True)
+    assert [o.type for o in b.orders.values() if o.side == "sell"] == ["market"]
+
+
+def test_a_missed_entry_lookup_still_cancels_a_listed_remainder(tmp_path):
+    """Review fix 2: get_order missing the working entry is not proof it is gone. The open-orders list decides: a
+    listed remainder is cancelled by id, so it cannot buy after the shares were sold."""
+    b, oms = rig(tmp_path)
+    p = MultiPlan(date="2026-12-01", strategy="S", symbol="ABC", qty=20, trigger=5.71, limit=5.81, stop=5.62,
+                  target=0.0)
+    oms.place_entry(p)
+    b.fill(p.entry_id, 5.75, qty=8)
+    oms.sync(p)
+    assert p.state == "entry_working" and p.filled_qty == 8
+    real = b.get_order
+    b.get_order = lambda cid: None if cid == p.entry_id else real(cid)
+    oms.cancel_entry_remainder(p)
+    assert b.orders[p.entry_id].status.value == "canceled" and p.state == "in_position"
+
+
+def test_a_listed_remainder_whose_cancel_is_not_confirmed_is_not_called_gone(tmp_path):
+    b, oms = rig(tmp_path)
+    p = MultiPlan(date="2026-12-01", strategy="S", symbol="ABC", qty=20, trigger=5.71, limit=5.81, stop=5.62,
+                  target=0.0)
+    oms.place_entry(p)
+    b.fill(p.entry_id, 5.75, qty=8)
+    oms.sync(p)
+    real = b.get_order
+    b.get_order = lambda cid: None if cid == p.entry_id else real(cid)
+    b.cancel = lambda cid: None                                   # the cancel never lands
+    oms.cancel_entry_remainder(p)
+    assert p.state == "entry_working" and p.log[-1][0] == "entry_cancel_unconfirmed"

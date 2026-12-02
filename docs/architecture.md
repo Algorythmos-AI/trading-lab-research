@@ -84,7 +84,7 @@ security model are in [dashboard/README.md](../dashboard/README.md).
 | `risk` | The pre-trade guard (`pretrade.py`), the options guard, virtual accounts and latches, stop rules | core, analytics, backtest |
 | `brokers` | The broker interface; Alpaca paper adapters (`paper=True`), a read-only reader, sim, shadow and cancel-only brokers | core |
 | `oms` | Order managers: the single-position OMS, the multi-leg one Gap Hunter uses, its watched-stop variant for pre-market trading (`watched.py`), the options OMS | core, brokers, risk |
-| `live` | The paper runners: `runner_s` (Gap Hunter), `runner_o` (the clone), `runner_b` (retired); live setups; replay | most packages |
+| `live` | The paper runners: `runner_s` (Gap Hunter; under v2 a 2 s watched-stop sub-poll and a minute scan on its own thread), `runner_o` (the clone), `runner_b` (retired); live setups; replay | most packages |
 | `options` | The options desk: pricing, levels, the clone's setups, selection stages, Radar selection, editions, the pages' documents | core, data, backtest, oms, ops, risk |
 | `lab` | The options lab's tape recorder, archive and reads (DEC-0060) | core, data, options |
 | `analytics` | The numbers the dashboard renders (G2, performance, risk and operations views) | core, ops, scanner, signals |

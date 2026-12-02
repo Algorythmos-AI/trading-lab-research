@@ -112,11 +112,76 @@ def test_the_baseline_reaches_ten_and_the_offering_window_is_thirty_sessions_wit
     win = dict(ss.window_volumes(sc.names["A"].base, sessions[-20:], 9 * 60 + 45))
     assert win[sessions[-1]] == 100.0 * (5 * 60 + 45)                        # 04:00 to 09:45, past the open
     sc.names.clear()
+    sc.sec_cache.clear()                                                     # a new session's read
     seen["at"] = ts(sessions[-29], "12:00")                                  # the 30th
     sc._context(["A"])
     assert sc.names["A"].offering is True
 
 
+def test_fix7_a_scan_past_its_deadline_drops_the_names_left_and_stores_nothing_half_read():
+    import time
+    sessions = list(pd.bdate_range("2024-01-15", periods=35).date)
+    day = sessions.pop()
+    calls = []
+
+    def sec(cik):
+        calls.append(cik)
+        return {"filings": {"recent": {"form": [], "acceptanceDateTime": []}}}
+    sc = ss.MomScanner(FakeRest(sessions), day, sessions, ["A"], lambda: pd.Timestamp(ts(day, "08:00")).to_pydatetime(),
+                       cik_of=lambda s: 1, sec=sec)
+    sc.end = time.monotonic() - 1.0
+    sc._context(["A"])
+    assert sc.dropped == ["A"] and "A" not in sc.names and calls == []
+    sc.end, sc.dropped = None, []
+    sc._context(["A"])
+    assert sc.names["A"].offering is False and calls == [1]
+    sc.names.clear()
+    sc._context(["A"])                                       # the same CIK again: read once a session
+    assert calls == [1]
+
+
+def test_fix7_the_sec_read_sits_inside_the_callers_deadline(monkeypatch):
+    import time
+
+    import requests
+
+    from wt.data.alpaca import call_deadline
+    seen = []
+
+    class R:
+        status_code = 200
+
+        def json(self):
+            return {}
+
+    def get(url, headers=None, timeout=None):
+        seen.append(timeout)
+        return R()
+    monkeypatch.setattr(requests, "get", get)
+    with call_deadline(time.monotonic() + 2.0):
+        ss.sec_get(1)
+    with call_deadline(time.monotonic() + 0.9):
+        assert ss.sec_get(1) is None                         # under a second left: not even tried
+    assert len(seen) == 1 and sum(seen[0]) <= 2.0            # connect and read together fit the time left
+
+
+def test_a_bar_read_that_answers_late_never_drops_a_newer_closed_bar():
+    """Review: the scan's thread and the held name's poll both refresh the bar cache. A read made for an earlier
+    `now` that lands after a later one must not cut the later one's closed bars, and the merge is serialised."""
+    day = DAY
+    t = [pd.Timestamp(ts(day, h)) for h in ("07:00", "07:01", "07:02")]
+
+    class Rest:
+        def bars(self, symbols, tf, start, end, feed=None, adjustment="raw"):
+            e = pd.Timestamp(end)
+            keep = [x for x in t if x + pd.Timedelta(minutes=1) <= e]
+            return pd.DataFrame({"symbol": "A", "t": keep, "o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 1.0})
+    sc = ss.MomScanner(Rest(), day, [PREV], ["A"], lambda: None)
+    sc.refresh_bars(["A"], pd.Timestamp(ts(day, "07:03:10")).to_pydatetime())       # the poll: three closed bars
+    sc.bars["A"] = sc.bars["A"].iloc[:1]                                               # the scan read began earlier ...
+    sc.refresh_bars(["A"], pd.Timestamp(ts(day, "07:03:10")).to_pydatetime())
+    sc.refresh_bars(["A"], pd.Timestamp(ts(day, "07:02:10")).to_pydatetime())       # ... and answers last
+    assert list(sc.bars["A"].t) == t and hasattr(sc, "bars_lock")
 # ---- DEC-0088: news, the leader, foreign listings, the MACD seed and the forming minute ---------------------------------
 def test_the_forming_minute_volume():
     now = pd.Timestamp(ts(DAY, "08:00")) + pd.Timedelta(seconds=20)

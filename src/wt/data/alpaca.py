@@ -44,18 +44,54 @@ def call_deadline(end: float) -> Iterator[None]:
         _call.end = prior
 
 
-class RateLimiter:
-    def __init__(self, per_minute: int = 180):
-        self.per_minute = per_minute
-        self.calls: deque[float] = deque()
+def time_left() -> float | None:
+    """Seconds left before this thread's `call_deadline` (None outside one). A reader that is not an `AlpacaREST.get`
+    (the SEC's submissions, say) cuts its own timeout to it."""
+    end = getattr(_call, "end", None)
+    return None if end is None else end - time.monotonic()
 
-    def wait(self) -> None:
-        now = time.monotonic()
-        while self.calls and now - self.calls[0] > 60:
-            self.calls.popleft()
-        if len(self.calls) >= self.per_minute:
-            time.sleep(60 - (now - self.calls[0]) + 0.05)
-        self.calls.append(time.monotonic())
+
+@contextlib.contextmanager
+def priority_calls() -> Iterator[None]:
+    """Every `AlpacaREST.get` this thread makes inside the block draws on the limiter's whole budget, reserve included:
+    the live stock desk's stop and exit reads (Gap Hunter v2 watches its stop on the bid), which a minute scan must
+    never starve of calls."""
+    prior = getattr(_call, "priority", False)
+    _call.priority = True
+    try:
+        yield
+    finally:
+        _call.priority = prior
+
+
+class RateLimiter:
+    """At most `per_minute` calls in any 60 seconds, shared by every thread of the process (under a lock). Ordinary
+    calls stop at `per_minute - reserve`: the last `reserve` calls of the window are kept for priority callers
+    (`priority_calls`). A wait that would run past the caller's deadline (`end`, a time.monotonic value) raises
+    TimeoutError at once instead of sleeping up to a minute; the lock is never held while sleeping."""
+
+    def __init__(self, per_minute: int = 180, reserve: int = 0):
+        if not 0 <= reserve < per_minute:
+            raise ValueError("the reserve must leave ordinary calls at least one call a minute")
+        self.per_minute, self.reserve = per_minute, reserve
+        self.calls: deque[float] = deque()
+        self.lock = threading.Lock()
+
+    def wait(self, priority: bool = False, end: float | None = None) -> None:
+        cap = self.per_minute if priority else self.per_minute - self.reserve
+        while True:
+            with self.lock:
+                now = time.monotonic()
+                while self.calls and now - self.calls[0] >= 60:
+                    self.calls.popleft()
+                if len(self.calls) < cap:
+                    self.calls.append(now)
+                    return
+                # the call that must age out of the window before this caller fits
+                sleep_for = 60 - (now - self.calls[len(self.calls) - cap]) + 0.05
+            if end is not None and time.monotonic() + sleep_for > end:
+                raise TimeoutError("the rate limiter's wait would run past the caller's deadline")
+            time.sleep(max(sleep_for, 0.01))
 
 
 class SharedRateLimiter:
@@ -69,10 +105,10 @@ class SharedRateLimiter:
         self.cap = global_per_minute
         self.own = RateLimiter(own_per_minute)
 
-    def wait(self) -> None:
+    def wait(self, priority: bool = False, end: float | None = None) -> None:
         import fcntl
         import json
-        self.own.wait()
+        self.own.wait(priority, end)
         while True:
             with open(self.path, "a+") as f:
                 fcntl.flock(f, fcntl.LOCK_EX)
@@ -90,15 +126,18 @@ class SharedRateLimiter:
                     f.write(json.dumps(calls))
                     return
                 sleep_for = 60 - (now - calls[0]) + 0.05
+            if end is not None and time.monotonic() + sleep_for > end:
+                raise TimeoutError("the shared rate limiter's wait would run past the caller's deadline")
             time.sleep(max(0.05, sleep_for))
 
 
 class AlpacaREST:
     def __init__(self, per_minute: int = 180, shared: bool = False, global_per_minute: int = 180,
-                 key_id: str | None = None, secret: str | None = None):
+                 key_id: str | None = None, secret: str | None = None, reserve: int = 0):
         """shared=True joins the cross-process limiter (data/.alpaca_rate.json). Research and routine jobs opt in;
         the default keeps the paper runner's existing per-process limiter unchanged. key_id and secret: another
-        account's key pair (sleeve S, DEC-0066), both or neither; the default is APCA_API_*, as before."""
+        account's key pair (sleeve S, DEC-0066), both or neither; the default is APCA_API_*, as before. reserve:
+        calls a minute only `priority_calls` may use (the per-process limiter)."""
         if (key_id is None) != (secret is None):
             raise ValueError("a key id and its secret go together")
         self.s = requests.Session()
@@ -108,7 +147,7 @@ class AlpacaREST:
             from wt.core.config import DATA_DIR
             self.rl = SharedRateLimiter(DATA_DIR / ".alpaca_rate.json", global_per_minute, per_minute)
         else:
-            self.rl = RateLimiter(per_minute)
+            self.rl = RateLimiter(per_minute, reserve)
 
     def get(self, url: str, params: dict | None = None, tries: int = 8) -> dict | list:
         require_feed(url, params)          # a data request without a feed would follow the subscription (B9)
@@ -125,7 +164,7 @@ class AlpacaREST:
 
         for attempt in range(tries):
             left()
-            self.rl.wait()
+            self.rl.wait(priority=getattr(_call, "priority", False), end=end)
             try:
                 r = self.s.get(url, params=params, timeout=min(60, left()))
             except requests.RequestException:

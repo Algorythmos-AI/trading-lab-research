@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import threading
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -407,10 +408,21 @@ def offering_recent(filings: Any, since: pd.Timestamp, until: pd.Timestamp) -> b
 
 
 def sec_get(cik: int) -> Any:
-    """The SEC submissions JSON of one CIK, or None. One try, short timeouts: a live scan never waits on backoff."""
+    """The SEC submissions JSON of one CIK, or None. One try, short timeouts: a live scan never waits on backoff, and
+    inside a caller's deadline (`alpaca.call_deadline`) the timeouts are cut to the time left."""
     import requests
+
+    from wt.data.alpaca import time_left
+    left = time_left()
+    if left is not None and left < 1.0:
+        return None                                   # too little time left to be worth a try
+    if left is None:
+        connect, read = 3.05, 8.0
+    else:                                             # requests times each phase apart: the two sum to the time left
+        connect = min(3.05, left / 3)
+        read = min(8.0, left - connect)
     try:
-        r = requests.get(f"{SEC_SUBMISSIONS}CIK{int(cik):010d}.json", headers=SEC_UA, timeout=(3.05, 8.0))
+        r = requests.get(f"{SEC_SUBMISSIONS}CIK{int(cik):010d}.json", headers=SEC_UA, timeout=(connect, read))
     except requests.RequestException:
         return None
     return r.json() if r.status_code == 200 else None
@@ -453,6 +465,10 @@ def seed_closes(bars: pd.DataFrame | None) -> np.ndarray:
     return np.asarray(b.c, float)[-MOM_SEED_MAX:]
 
 
+class ScanLate(Exception):
+    """The scan's own deadline passed between two reads (MomScanner.minute's `end`): it ends with what it has."""
+
+
 @dataclass
 class MomScanner:
     """Gap Hunter v2's minute scan. `rest`: the market-data client (AlpacaREST, or the replay's). `universe`: the
@@ -473,6 +489,13 @@ class MomScanner:
     bars: dict[str, pd.DataFrame] = field(default_factory=dict)
     scans: int = 0
     lock: Any = field(default_factory=threading.Lock)
+    bars_lock: Any = field(default_factory=threading.Lock)     # the bar cache: refreshed from two threads
+    sec_cache: dict[int, Any] = field(default_factory=dict)     # CIK -> submissions JSON, read once a session
+    dropped: list[str] = field(default_factory=list)            # names the last scan's deadline cut short
+    end: float | None = None                                    # the running scan's own deadline (time.monotonic)
+
+    def late(self) -> bool:
+        return self.end is not None and time.monotonic() >= self.end
 
     @property
     def prev(self) -> dt.date:
@@ -489,7 +512,15 @@ class MomScanner:
         from wt.core.clock import et, to_utc_iso
         new = [s for s in syms if s not in self.names]
         for i in range(0, len(new), MOM_CONTEXT_GROUP):
-            self._context_group(new[i:i + MOM_CONTEXT_GROUP], et, to_utc_iso)
+            try:
+                if self.late():
+                    raise ScanLate
+                self._context_group(new[i:i + MOM_CONTEXT_GROUP], et, to_utc_iso)
+            except (ScanLate, TimeoutError):
+                # the deadline: the names left have no context this minute (unread, so they fail as unknown) and
+                # are read first next minute; nothing half-read is stored
+                self.dropped += new[i:]
+                return
 
     def _context_group(self, new: list[str], et: Any, to_utc_iso: Any) -> None:
         start = to_utc_iso(et(self.day - dt.timedelta(days=MOM_DAILY_DAYS), "00:00"))
@@ -510,6 +541,8 @@ class MomScanner:
         try:                                          # DEC-0088 choice e: the MACD seed; unread is no seed, no veto
             seed = tagged(self.rest.bars(new, "1Min", to_utc_iso(et(self.prev, MOM_PM_FROM)),
                                          to_utc_iso(et(self.prev, MOM_SEED_TO)), feed="sip", adjustment="split"))
+        except (ScanLate, TimeoutError):
+            raise                                     # out of time: nothing half-read is kept, read again next minute
         except Exception:  # noqa: BLE001
             seed = pd.DataFrame(columns=["symbol", "t", "c"])
         first = self.sessions[-(MOM_OFFERING_SESSIONS - 1)] if len(self.sessions) >= MOM_OFFERING_SESSIONS - 1 \
@@ -528,7 +561,13 @@ class MomScanner:
             off: bool | None = None
             cik = self.cik_of(s) if self.cik_of is not None else None
             if cik is not None:
-                got = self.sec(cik)
+                got = self.sec_cache.get(cik)
+                if got is None:
+                    if self.late():
+                        raise ScanLate                    # never stored as "unknown" for the day: read next minute
+                    got = self.sec(cik)
+                    if got is not None:
+                        self.sec_cache[cik] = got
                 off = offering_recent(got, since, pd.Timestamp(self.clock())) if got is not None else None
             base = pm[pm.symbol == s].reset_index(drop=True) if len(pm) else pd.DataFrame(columns=["t", "v"])
             sb = seed[seed.symbol == s] if len(seed) and "symbol" in seed else seed
@@ -550,13 +589,18 @@ class MomScanner:
                 got = got.assign(symbol=group[0])
             for s in group:
                 g = got[got.symbol == s][["t", "o", "h", "l", "c", "v"]] if len(got) else got
-                old = self.bars.get(s)
-                df = pd.concat([old, g], ignore_index=True) if old is not None and len(old) else g
-                if len(df):
-                    df = df.assign(t=pd.to_datetime(df.t, utc=True)).drop_duplicates("t", keep="last") \
-                        .sort_values("t")
-                    df = df[df.t + pd.Timedelta(minutes=1) <= cut].reset_index(drop=True)
-                self.bars[s] = df
+                if len(g):                             # this read's closed bars only: its own `now` cuts only them
+                    g = g.assign(t=pd.to_datetime(g.t, utc=True))
+                    g = g[g.t + pd.Timedelta(minutes=1) <= cut]
+                # The scan's thread and the held name's poll both refresh: the cache is merged by bar time under a
+                # lock, so a read that answers later but saw less never drops a newer closed bar.
+                with self.bars_lock:
+                    old = self.bars.get(s)
+                    df = pd.concat([old, g], ignore_index=True) if old is not None and len(old) else g
+                    if len(df):
+                        df = df.assign(t=pd.to_datetime(df.t, utc=True)).drop_duplicates("t", keep="last") \
+                            .sort_values("t").reset_index(drop=True)
+                    self.bars[s] = df
 
     def _buyouts(self, syms: list[str], now: dt.datetime) -> dict[str, bool | None]:
         return self._news(syms, now)[0]
@@ -603,14 +647,18 @@ class MomScanner:
         ctx = self.names.get(sym)
         return ctx.daily if ctx is not None else None
 
-    def minute(self, now: dt.datetime) -> tuple[Any, dict[str, MomSnap]]:
+    def minute(self, now: dt.datetime, end: float | None = None) -> tuple[Any, dict[str, MomSnap]]:
         """One scan at `now`: (momentum.Scan, the prefilter's snapshots). Raises when a read fails, or while an
-        earlier scan that ran past its deadline is still running: the caller journals it and scans next minute."""
+        earlier scan is still running: the caller journals it and scans next minute. `end` (time.monotonic): the
+        scan's own deadline, checked between reads. Past it the scan ends with what it has; the names it could not
+        read are in `dropped` and fail this minute's rules as unread."""
         if not self.lock.acquire(blocking=False):
             raise RuntimeError("the previous scan is still running")
         try:
+            self.end, self.dropped = end, []
             return self._minute(now)
         finally:
+            self.end = None
             self.lock.release()
 
     def _minute(self, now: dt.datetime) -> tuple[Any, dict[str, MomSnap]]:
@@ -635,7 +683,12 @@ class MomScanner:
                  and not (hod_min < mom.BACK_SIDE_BEFORE_MIN and snaps[s].last < max(hod, snaps[s].last)
                           * (1 - mom.BACK_SIDE_DROP))}
         self._context(sorted(early))
-        buy, fresh = self._news(sorted(early), now) if early else ({}, {})
+        if early and self.late():
+            self.dropped = sorted(set(self.dropped) | early)      # no news read: every one fails as unknown
+            buy: dict[str, bool | None] = {}
+            fresh: dict[str, bool | None] = {}
+        else:
+            buy, fresh = self._news(sorted(early), now) if early else ({}, {})
 
         def reading(s: str) -> Any:
             if s in facts:

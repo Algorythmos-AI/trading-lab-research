@@ -13,7 +13,8 @@ on, everything this manager sends is a limit order with `extended_hours`, time i
 Only the plans `watched` names are watched (the runner: today's own v2 plans). Every other plan keeps MultiOMS's
 resting GTC stop until a sale is working, and gets it back if the sale misses; its sale is the same extended-hours
 limit, so it can leave before the open. From 09:30 (`regular_hours`) an exit asked for at the market is a plain
-market sell.
+market sell, sent for a watched plan only on a fresh quote (`exit_price` not None): with none it is not sent
+(GuardRejected), so a halted or crossed name is never sold blind.
 
 With `watch` off (after the close, when an open position must keep a resting GTC stop overnight) it is MultiOMS.
 Everything else, the order ids, the guard, the confirmed cancels, the part sales, is MultiOMS's.
@@ -55,7 +56,11 @@ class WatchedOMS(MultiOMS):
         """While the watch is on, every exit is an extended-hours limit at the given price (or the bid less the pad):
         a plain market order cannot fill before the open. Watched or not decides only the stop, never the sale."""
         if not self.watch or (market and self.regular_hours is not None and self.regular_hours()):
-            return super()._sell_order(p, cid, qty, limit_price, market)     # a market order fills from 09:30
+            # A market order fills from 09:30. For a watched plan it is sent only on a fresh quote that shows the name
+            # trading: with none (a halt, a crossed or stale quote) a market sell would sell blind, so it waits.
+            if self.watch and self.watches(p) and self.exit_price is not None and self.exit_price(p.symbol) is None:
+                raise GuardRejected("a watched market exit needs a fresh quote (none: halted or stale)")
+            return super()._sell_order(p, cid, qty, limit_price, market)
         px = limit_price
         if market or px is None:
             px = self.exit_price(p.symbol) if self.exit_price is not None else None

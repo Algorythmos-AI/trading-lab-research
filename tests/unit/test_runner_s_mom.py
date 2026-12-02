@@ -291,26 +291,33 @@ class SlowSells(BarFillBroker):
         super()._fill(o, t, price, qty, rule, bar)
 
 
+class Sink:
+    """A capturing alert sink for the runner's own pager."""
+
+    def __init__(self):
+        self.sent, self.resolved = [], []
+
+    def fire(self, key, title, message, priority=3, **kw):
+        self.sent.append((key, title, message))
+        return True
+
+    def once_per_day(self, key, title, message, priority=3, **kw):
+        return self.fire(key, title, message, priority)
+
+    def resolve(self, key, *a, **kw):
+        self.resolved.append(key)
+        return True
+
+
 def test_a_pre_market_exit_that_misses_widens_three_times_and_pages(v2):
-    from wt.ops.alerts import Pager  # noqa: F401 — the runner's own pager, fed a capturing sink
-    sent = []
-
-    class Sink:
-        def fire(self, key, title, message, priority=3, **kw):
-            sent.append((key, title, message))
-            return True
-
-        def once_per_day(self, key, title, message, priority=3, **kw):
-            return self.fire(key, title, message, priority)
-
-        def resolve(self, *a, **kw):
-            return True
+    sink = Sink()
+    sent = sink.sent
     tape = tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)] + [(5.58, 5.59, 5.57, 5.58, 20_000)] * 20)})
     clock = ReplayClock(at(6, 55))
     b = SlowSells(clock, tape, SESS)
     b.fills_from = pd.Timestamp(at(8, 0))
     runner_s.run(DAY, poll_s=10.0, broker=b, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
-                 sleep_fn=clock.sleep, environ=KEYS, alerts=Sink())
+                 sleep_fn=clock.sleep, environ=KEYS, alerts=sink)
     rows = journal(v2)
     sells = sorted((o for o in b.orders.values() if o.side == "sell"), key=lambda o: b.placed_at[o.client_order_id])
     pads = [o.limit_price for o in sells]
@@ -318,9 +325,10 @@ def test_a_pre_market_exit_that_misses_widens_three_times_and_pages(v2):
     assert pads[0] > pads[1] > pads[2]                                     # 1x, 2x, 3x the pad under the bid
     assert [r["pad_k"] for r in events(rows, "exit_escalation")][:2] == [2, 3]
     assert [r["misses"] for r in events(rows, "exit_missed")][:3] == [1, 2, 3]
-    assert [k for k, _, _ in sent].count("paper-s:exit-missed") == 1
+    assert [k for k, _, _ in sent if k.startswith("paper-s:exit-missed:")] == [f"paper-s:exit-missed:1:{DAY}"]
     assert all("ABC" not in title + message for _, title, message in sent)  # pages stay symbol-free
     assert one(rows, "trade_closed")["exit_misses"] >= 3
+    assert f"paper-s:exit-missed:1:{DAY}" in sink.resolved                 # fix 4: resolved when the exit filled
     assert not [p for p in b.positions() if p.qty]
 
 
@@ -335,7 +343,7 @@ def test_the_pdt_guard_refuses_a_fourth_day_trade_but_never_an_exit(v2):
     assert not events(rows, "entry_placed") and not b.orders
     assert one(rows, "pdt_guard")["daytrade_count"] == 3
     assert any("pdt_guard" in r["blockers"] for r in events(rows, "signal_blocked"))
-    assert one(rows, "pdt_state")["equity_under_25k"] is True
+    assert one(rows, "pdt_state")["account_equity_under_25k"] is True
 
     # the same day with two counted: the entry is taken; the count reaching three after the fill never holds the exit
     v2.joinpath("live", "smallcap_journal.jsonl").unlink()
@@ -350,6 +358,357 @@ def test_the_pdt_guard_refuses_a_fourth_day_trade_but_never_an_exit(v2):
     assert not [p for p in b.positions() if p.qty]
 
 
+# ---- the execution fixes of 2026-12-02 (one test each; every one fails on the code before them) ----------------------
+def run_with(tape, broker_cls=BarFillBroker, start=(6, 55), alerts=None, clock=None, **kw):
+    clock = clock or ReplayClock(at(*start))
+    b = broker_cls(clock, tape, SESS, **kw)
+    runner_s.run(DAY, poll_s=10.0, broker=b, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                 sleep_fn=clock.sleep, environ=KEYS, alerts=alerts)
+    return b
+
+
+def reshape(tape, sym, start, end, quotes=None, trades=True, bars=False):
+    """Drop `sym`'s quotes (and trades, and bars) in [start, end); add `quotes` rows (t, bp, ap) in their place."""
+    lo, hi = pd.Timestamp(start), pd.Timestamp(end)
+    q = tape.quotes[sym]
+    q = q[(q.t < lo) | (q.t >= hi)]
+    if quotes:
+        q = pd.concat([q, pd.DataFrame(quotes, columns=["t", "bp", "ap"]).assign(t=lambda d: pd.to_datetime(d.t, utc=True))])
+    tape.quotes[sym] = q.sort_values("t").reset_index(drop=True)
+    if trades:
+        tr = tape.trades[sym]
+        tape.trades[sym] = tr[(tr.t < lo) | (tr.t >= hi)].reset_index(drop=True)
+    if bars:
+        bb = tape.bars[sym]
+        tape.bars[sym] = bb[(bb.t < lo) | (bb.t >= hi)].reset_index(drop=True)
+
+
+def test_fix1_the_entry_is_decided_on_the_clock_after_the_scan(v2, monkeypatch):
+    from wt.live import scan_s
+    clock = ReplayClock(at(6, 55))
+    orig = scan_s.MomScanner.minute
+
+    def slow(self, now, end=None):
+        clock.t += pd.Timedelta(seconds=30).to_pytimedelta()          # a scan that takes 30 s
+        return orig(self, now, end)
+    monkeypatch.setattr(scan_s.MomScanner, "minute", slow)
+    b = run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}), clock=clock)
+    rows = journal(v2)
+    placed = one(rows, "entry_placed")
+    sent = b.placed_at[next(o.client_order_id for o in b.orders.values() if o.side == "buy")]
+    assert pd.Timestamp(placed["expires"]) - sent == pd.Timedelta(seconds=sl.ENTRY_LIFE_S)
+
+
+class HalfFill(BarFillBroker):
+    """Fills half of a buy and never the rest."""
+
+    def _fill(self, o, t, price, qty, rule, bar=None):
+        if o.side == "buy":
+            if o.filled_qty:
+                return
+            qty = max(qty // 2, 1)
+        super()._fill(o, t, price, qty, rule, bar)
+
+
+def test_fix2_a_part_filled_entry_is_stopped_out_before_it_expires(v2, monkeypatch):
+    monkeypatch.setattr(sl, "ENTRY_LIFE_S", 120.0)                      # the stop comes inside the entry's life
+    b = run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}), broker_cls=HalfFill)
+    rows = journal(v2)
+    placed = one(rows, "entry_placed")
+    cancelled = one(rows, "entry_cancelled")
+    assert cancelled["why"] == "stop" and 0 < cancelled["filled"] < placed["qty"]
+    assert one(rows, "trade_closed")["reason"] == "stop"
+    sell = next(o for o in b.orders.values() if o.side == "sell")
+    assert b.placed_at[sell.client_order_id] < pd.Timestamp(placed["expires"])
+    flat_and_watched(b, rows)
+
+
+def test_fix3_no_blind_market_sale_at_ten_while_halted(v2):
+    creep = [(5.74 + 0.004 * i, 5.76 + 0.004 * i, 5.73 + 0.004 * i, 5.75 + 0.004 * i, 20_000) for i in range(44)]
+    tape = tape_of({"ABC": m1_day(creep)}, start="08:30")
+    reshape(tape, "ABC", at(9, 59), at(10, 3))                         # halted: no quote, no trade from 09:59
+    sink = Sink()
+    b = run_with(tape, alerts=sink)
+    rows = journal(v2)
+    assert one(rows, "exit_signal")["reason"] == "time_1000"
+    waits = events(rows, "exit_waiting_quote")
+    assert waits and waits[0]["due"] == "market" and "how" not in waits[0]
+    market = [o for o in b.orders.values() if o.side == "sell"]
+    assert [o.type for o in market] == ["market"]
+    assert b.placed_at[market[0].client_order_id] >= pd.Timestamp(at(10, 3))      # sent once it trades again
+    assert [k for k, _, _ in sink.sent if "exit-halted" in k] == [f"paper-s:exit-halted:1:{DAY}"]
+    assert one(rows, "trade_closed")["reason"] == "time_1000"
+    assert not events(rows, "exit_missed")
+
+
+def test_fix5_the_stop_is_decided_within_two_seconds_of_the_bid(v2):
+    tape = tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])})
+    # the bid first reaches the stop at 07:47:45, between two of the 10 s polls (07:47:40 and 07:47:50)
+    reshape(tape, "ABC", at(7, 47, 40), at(7, 47, 41), quotes=[(at(7, 47, 40), 5.70, 5.72)], trades=False)
+    b = run_with(tape)
+    rows = journal(v2)
+    q = tape.quotes["ABC"]
+    fill_t = next(f.t for f in b.fills if f.side == "buy")
+    first = q[(q.t > fill_t) & (q.bp <= one(rows, "entry_placed")["stop"])].t.iloc[0]
+    sell = next(o for o in b.orders.values() if o.side == "sell")
+    assert (b.placed_at[sell.client_order_id] - first).total_seconds() <= 2.5                 # a 2 s watch
+
+
+def test_fix6_a_stub_bid_under_the_stop_is_not_a_stop(v2):
+    tape = tape_of({"ABC": m1_day([(5.72, 5.80, 5.70, 5.78, 50_000), (5.78, 5.90, 5.77, 5.88, 50_000)])})
+    # a stub bid for 15 s: shorter than the 20 s after which an unconfirmed stop is honoured anyway
+    stub = [(at(7, 46, 30) + pd.Timedelta(seconds=5 * k).to_pytimedelta(), 4.50, 5.75) for k in range(3)]
+    reshape(tape, "ABC", at(7, 46, 30), at(7, 46, 45), quotes=stub, trades=False)
+    b = run_with(tape)
+    rows = journal(v2)
+    assert one(rows, "entry_filled")
+    assert one(rows, "stop_unconfirmed")["bid"] == 4.50
+    assert all(r["reason"] != "stop" for r in events(rows, "exit_signal"))
+    flat_and_watched(b, rows, market_from_open=True)
+
+
+def test_fix7_three_failed_scan_minutes_page_once(v2, monkeypatch):
+    from wt.live import scan_s
+
+    def broken(self, now, end=None):
+        raise TimeoutError("snapshots")
+    monkeypatch.setattr(scan_s.MomScanner, "minute", broken)
+    sink = Sink()
+    run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}), alerts=sink)
+    rows = journal(v2)
+    assert len(events(rows, "mom_scan_failed")) > 100
+    assert [k for k, _, _ in sink.sent if "scan-failed" in k] == [f"paper-s:scan-failed:{DAY}"]
+    assert all("ABC" not in t + m for _, t, m in sink.sent)
+
+
+def test_fix8_a_close_booked_at_startup_counts_in_the_days_limits(v2):
+    from wt.live.runner_s import MomPlan, Store
+    tid = f"{DAY}-S-ABC-1"
+    preload({"event": "entry_filled", "trade_id": tid, "symbol": "ABC", "qty": 20, "price": 5.70, "code": "m1"})
+    Store().save(MomPlan(date=str(DAY), strategy="S", symbol="ABC", qty=20, trigger=5.69, limit=5.75, stop=5.62,
+                         target=0.0, attempt=1, filled_qty=20, avg_entry=5.70, exit_fill_price=5.60,
+                         state="closed", exit_reason="stop", entry_counted=True, code="m1"))
+    b = run_with(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}))
+    rows = journal(v2)
+    assert one(rows, "trade_closed")["trade_id"] == tid                # booked by the restart
+    assert not events(rows, "entry_placed") and not b.orders            # a loss in the name: no second try today
+    assert one(rows, "session_end")["mom"]["realised_usd"] == pytest.approx(-2.0)
+
+
+class LateSellPrices(BarFillBroker):
+    """The sells' fill prices cannot be read until `known_from` (the fills themselves are reported)."""
+    known_from = None
+
+    def get_order(self, cid):
+        import dataclasses
+        o = super().get_order(cid)
+        if o is not None and o.side == "sell" and pd.Timestamp(self._rc.now()) < self.known_from:
+            return dataclasses.replace(o, avg_fill_price=None)
+        return o
+
+
+def test_fix8_a_close_counted_at_its_stop_is_corrected_when_the_fill_is_read(v2):
+    after = [(5.80, 6.05, 5.90, 6.02, 80_000), (6.02, 6.15, 6.00, 6.12, 60_000), (6.12, 6.14, 5.95, 5.97, 60_000)]
+    tape = tape_of({"ABC": m1_day(after)})
+    clock = ReplayClock(at(6, 55))
+    b = LateSellPrices(clock, tape, SESS)
+    b.known_from = pd.Timestamp(at(7, 52))
+    runner_s.run(DAY, poll_s=10.0, broker=b, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                 sleep_fn=clock.sleep, environ=KEYS)
+    rows = journal(v2)
+    closed = one(rows, "trade_closed")
+    assert closed["exit_price_estimated"] is False and closed["R"] > 0
+    pnl = (closed["exit"] - closed["entry"]) * closed["qty"]
+    assert one(rows, "session_end")["mom"]["realised_usd"] == pytest.approx(round(pnl, 2)) and pnl > 0
+
+
+class RefusingSells(BarFillBroker):
+    refuse_until = None
+
+    def place(self, order):
+        from wt.brokers.base import BrokerRejected
+        if order.side == "sell" and pd.Timestamp(self._rc.now()) < self.refuse_until:
+            raise BrokerRejected("potential wash trade")
+        return super().place(order)
+
+
+def test_fix9_refused_exits_are_misses_journaled_and_paged(v2):
+    tape = tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)] + [(5.58, 5.59, 5.57, 5.58, 20_000)] * 20)})
+    clock = ReplayClock(at(6, 55))
+    b = RefusingSells(clock, tape, SESS)
+    b.refuse_until = pd.Timestamp(at(7, 50))
+    sink = Sink()
+    runner_s.run(DAY, poll_s=10.0, broker=b, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                 sleep_fn=clock.sleep, environ=KEYS, alerts=sink)
+    rows = journal(v2)
+    rej = events(rows, "exit_rejected")
+    assert [r["misses"] for r in rej][:3] == [1, 2, 3] and "wash trade" in rej[0]["why"]
+    assert [r["pad_k"] for r in rej][:3] == [1, 2, 3]                     # the price widens on each refusal
+    assert [k for k, _, _ in sink.sent if "exit-rejected" in k] == [f"paper-s:exit-rejected:1:{DAY}"]
+    assert one(rows, "trade_closed")["reason"] == "stop"
+    assert not [p for p in b.positions() if p.qty]
+
+
+def test_fix10_an_exit_bid_is_fresh_on_a_recent_trade():
+    from wt.live.runner_s import TapeRead
+    now = pd.Timestamp(at(8, 0))
+    old, new = now - pd.Timedelta(seconds=40), now - pd.Timedelta(seconds=3)
+    assert TapeRead(5.0, 5.02, old, 5.01, new).bid_fresh(now, 10.0) == 5.0      # one NBBO held while it trades
+    assert TapeRead(5.0, 5.02, old, 5.01, old).bid_fresh(now, 10.0) is None
+    assert TapeRead(5.0, 4.90, new, 5.01, new).bid_fresh(now, 10.0) is None     # crossed: halted or broken
+    assert TapeRead(None, None, None, 5.01, new).bid_fresh(now, 10.0) is None
+
+
+def test_fix11_missing_inputs_page_at_arming_and_turn_entries_off(v2, monkeypatch):
+    def gone():
+        raise FileNotFoundError("assets.parquet")
+    monkeypatch.setattr(runner_s, "mom_inputs", gone)
+    sink = Sink()
+    b = run_with(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}), alerts=sink)
+    rows = journal(v2)
+    assert one(rows, "armed")["entries_off"] and not b.orders
+    assert [k for k, _, _ in sink.sent if k == "paper-s:v2-inputs"] == ["paper-s:v2-inputs"]
+
+
+def test_unreadable_news_makes_entries_wait_and_pages_without_turning_them_off(v2, monkeypatch):
+    def down(self, *a, **kw):
+        raise ConnectionError("news")
+    monkeypatch.setattr(ReplayREST, "news", down)
+    sink = Sink()
+    b = run_with(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}), alerts=sink)
+    rows = journal(v2)
+    assert one(rows, "mom_inputs")["missing"] == ["news"] and one(rows, "armed")["entries_off"] == []
+    assert not events(rows, "refuse_to_arm") and one(rows, "news_unreadable")["arming"] is True and not b.orders
+    keys = [k for k, _, _ in sink.sent]
+    assert keys.count(f"paper-s:news-down:{DAY.isoformat()}") == 1 and "paper-s:v2-inputs" not in keys
+
+
+def test_news_that_answers_again_turns_entries_back_on(v2, monkeypatch):
+    real = ReplayREST.news
+    calls = [0]
+
+    def flaky(self, *a, **kw):
+        calls[0] += 1
+        if calls[0] <= 2:                                   # the arming read and the first re-read fail
+            raise ConnectionError("news")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(ReplayREST, "news", flaky)
+    sink = Sink()
+    b = run_with(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}), alerts=sink)
+    rows = journal(v2)
+    assert one(rows, "news_unreadable") and one(rows, "news_readable")
+    assert sink.resolved.count(f"paper-s:news-down:{DAY.isoformat()}") == 1
+    assert events(rows, "entry_placed") and b.orders                         # the entry is taken once news reads
+
+
+def test_fix11_no_share_counts_pages_but_keeps_entries(v2, monkeypatch):
+    monkeypatch.setattr(runner_s, "mom_inputs", lambda: (["ABC"], None, None))
+    sink = Sink()
+    run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}), alerts=sink)
+    rows = journal(v2)
+    assert one(rows, "mom_inputs")["missing"] == ["float_table"] and one(rows, "armed")["entries_off"] == []
+    assert "paper-s:v2-inputs" in [k for k, _, _ in sink.sent]
+
+
+def test_fix12_the_scan_is_journaled_every_minute_while_in_a_trade(v2):
+    after = [(5.80, 6.05, 5.90, 6.02, 80_000), (6.02, 6.15, 6.00, 6.12, 60_000), (6.12, 6.14, 5.95, 5.97, 60_000)]
+    run_with(tape_of({"ABC": m1_day(after)}))
+    rows = journal(v2)
+    minutes = [r["minute"] for r in events(rows, "mom_scan")]
+    want = [f"{h:02d}:{m:02d}" for h in range(7, 10) for m in range(60)]
+    assert minutes == want                                              # no gap while the trade was open
+
+
+def test_fix12_a_minute_without_a_print_is_not_a_halt_when_the_name_trades(v2):
+    tape = tape_of({"ABC": m1_day([(5.67, 5.73, 5.66, 5.72, 40_000), (5.72, 5.73, 5.55, 5.58, 50_000)])})
+    reshape(tape, "ABC", at(7, 46), at(7, 47), bars=True)               # 07:46 printed nothing
+    run_with(tape)
+    rows = journal(v2)
+    placed = one(rows, "entry_placed")
+    assert "07:47:00" in placed["signal_t"]
+    assert not any("stale_bar" in r["blockers"] for r in events(rows, "signal_blocked"))
+
+
+# ---- review of PR #793 ------------------------------------------------------------------------------------------------
+QUIET = [(5.72, 5.73, 5.70, 5.72, 20_000)] * 6                        # after the fill: above the 5.62 stop
+
+
+def quiet_wide(tape, last_px):
+    """From 07:46:30 a single trade at `last_px`, then from 07:46:45 to 07:49 a wide quote 5.55 x 5.75 (spread ten
+    times the entry's) and no trade: the last trade goes stale while the bid sits under the 5.62 stop."""
+    reshape(tape, "ABC", at(7, 46, 30), at(7, 49),
+            quotes=[(at(7, 46, 30), 5.66, 5.68)] + [(at(7, 46, 45) + pd.Timedelta(seconds=5 * k).to_pytimedelta(),
+                                                    5.55, 5.75) for k in range(27)])
+    tr = tape.trades["ABC"]
+    tape.trades["ABC"] = pd.concat([tr, pd.DataFrame({"t": [pd.Timestamp(at(7, 46, 30)).tz_convert("UTC")],
+                                                      "p": [last_px]})]).sort_values("t").reset_index(drop=True)
+
+
+def test_review_fix1_an_old_last_trade_at_the_stop_confirms_it(v2):
+    tape = tape_of({"ABC": m1_day(QUIET)})
+    quiet_wide(tape, 5.60)                                              # traded at 5.60, under the stop, then quiet
+    b = run_with(tape)
+    rows = journal(v2)
+    sig = next(r for r in events(rows, "exit_signal"))
+    assert sig["reason"] == "stop"
+    sell = next(o for o in b.orders.values() if o.side == "sell")
+    assert b.placed_at[sell.client_order_id] < pd.Timestamp(at(7, 46, 50))
+    assert not events(rows, "stop_unconfirmed")
+
+
+def test_review_fix1_a_bid_unconfirmed_for_twenty_seconds_is_honoured_and_paged(v2):
+    tape = tape_of({"ABC": m1_day(QUIET)})
+    quiet_wide(tape, 5.66)                                              # the last trade stays over the stop
+    sink = Sink()
+    b = run_with(tape, alerts=sink)
+    rows = journal(v2)
+    assert one(rows, "stop_unconfirmed")
+    honoured = one(rows, "stop_honoured_unconfirmed")
+    assert honoured["held_s"] >= runner_s.STOP_UNCONFIRMED_HONOUR_S
+    assert next(r for r in events(rows, "exit_signal"))["reason"] == "stop"
+    sell = next(o for o in b.orders.values() if o.side == "sell")
+    assert b.placed_at[sell.client_order_id] < pd.Timestamp(at(7, 47, 15))
+    key = f"paper-s:stop-unconfirmed:1:{DAY}"
+    assert [k for k, _, _ in sink.sent if "stop-unconfirmed" in k] == [key] and key in sink.resolved
+
+
+def test_review_fix3_a_slow_scan_never_holds_the_poll_with_nothing_in_play(v2, monkeypatch):
+    import time as real_time
+
+    from wt.live import scan_s
+    clock = ReplayClock(at(6, 55))
+    orig, seen = scan_s.MomScanner.minute, {}
+
+    def slow_once(self, now, end=None):
+        if not seen:
+            seen["t0"] = clock.t
+            real_time.sleep(6.5)                                        # a scan slower than the poll may wait
+            seen["t1"] = clock.t
+        return orig(self, now, end)
+    monkeypatch.setattr(scan_s.MomScanner, "minute", slow_once)
+    run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}), clock=clock)
+    rows = journal(v2)
+    assert (seen["t1"] - seen["t0"]).total_seconds() >= 10              # the poll went on while it ran
+    assert events(rows, "mom_scan")[0]["minute"] == "07:00"             # and its row was still taken
+
+
+def test_review_a_stalled_news_read_at_arming_gives_up_in_seconds(v2, monkeypatch):
+    """Review: a restart with a v2 position in play must not wait 20 s on the news read before its watched stop."""
+    import time as real_time
+    took = {}
+
+    def stalled(self, *a, **kw):
+        t0 = real_time.monotonic()
+        real_time.sleep(6.0)
+        took["s"] = real_time.monotonic() - t0
+        return []
+    monkeypatch.setattr(ReplayREST, "news", stalled)
+    t0 = real_time.monotonic()
+    run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}), start=(9, 59))
+    rows = journal(v2)
+    inputs = one(rows, "mom_inputs")
+    assert inputs["news"] is False and inputs["missing"] == ["news"]                # given up at its short deadline
+    assert real_time.monotonic() - t0 < 30            # and, past 10:00, it is not read again (no entry is possible)
 def test_no_entry_under_a_prior_daily_high(v2):
     b = session(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}, daily_high=5.80))
     rows = journal(v2)

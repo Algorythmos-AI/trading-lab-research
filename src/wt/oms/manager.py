@@ -154,9 +154,13 @@ class OMS:
     def _note(self, p: TradePlan, *entry: Any) -> None:
         p.log.append(list(entry))
 
-    def _next_id(self, p: TradePlan, leg: str) -> str:
+    def _peek_id(self, p: TradePlan, leg: str) -> str:
+        """The id the next order of the plan would take, without taking it."""
         # an adopted orphan shares the day and symbol with the day's own plan: its legs are namespaced apart
-        cid = coid(p.date, p.strategy, p.symbol, leg if p.origin == "entry" else f"{p.origin}-{leg}", p.seq)
+        return coid(p.date, p.strategy, p.symbol, leg if p.origin == "entry" else f"{p.origin}-{leg}", p.seq)
+
+    def _next_id(self, p: TradePlan, leg: str) -> str:
+        cid = self._peek_id(p, leg)
         p.seq += 1
         self._persist(p)                    # the sequence must survive a crash before the order is sent
         return cid
@@ -413,14 +417,23 @@ class OMS:
         self._note(p, "stop_placed", p.stop, want)
         self._persist(p)
 
+    def _listed(self, cid: str) -> bool:
+        return any(o.client_order_id == cid for o in self._live(self.b.open_orders()))
+
     def cancel_entry_remainder(self, p: TradePlan) -> None:
+        """Cancel what is left of the entry. The remainder counts as gone only when the broker reports it terminal or
+        it is confirmed absent: a lookup that misses (None) is checked against the open-orders list, and a listed
+        order is cancelled by id, so a live buy can never fill after the shares it bought were sold."""
         e = self.b.get_order(p.entry_id)
-        if e is not None and not e.status.terminal:
-            self.b.cancel(p.entry_id)
-            ok, e = self._confirm_terminal(p.entry_id)
-            if not ok:
-                self._note(p, "entry_cancel_unconfirmed")
-                return
+        if e is None or not e.status.terminal:
+            if e is not None or self._listed(p.entry_id):
+                self.b.cancel(p.entry_id)
+                ok, e = self._confirm_terminal(p.entry_id)
+                if ok and e is None and self._listed(p.entry_id):
+                    ok = False                       # unknown to the lookup but still listed: not confirmed gone
+                if not ok:
+                    self._note(p, "entry_cancel_unconfirmed")
+                    return
         if e is not None:
             self._record_fill(p, e)
         self._note(p, "entry_remainder_canceled", p.qty - p.filled_qty)
@@ -451,14 +464,27 @@ class OMS:
         if qty <= 0:
             self._close(p, "stop" if p.sell_ids else reason)
             return True
-        p.exit_id = self._next_id(p, f"exit-{reason}")
+        # The order is built and checked before it takes an id: a sale that is never sent (no fresh price for a
+        # watched exit, a guard refusal) takes no id, counts toward no order cap and joins no sell list.
+        leg = f"exit-{reason}"
+        try:
+            order = self._sell_order(p, self._peek_id(p, leg), min(qty, p.filled_qty), limit_price, market)
+            self._check(order, protective=True)
+        except GuardRejected as e:
+            self._note(p, "exit_not_sent", reason, str(e))
+            return self._reprotect(p)
+        p.exit_id = self._next_id(p, leg)
+        order = replace(order, client_order_id=p.exit_id)
         p.sell_ids.append(p.exit_id)
         p.state = "exiting"
         self._persist(p)
         try:
-            self._submit(self._sell_order(p, p.exit_id, min(qty, p.filled_qty), limit_price, market),
-                         protective=True)
-        except (SubmitFailed, BrokerRejected, GuardRejected) as e:
+            self._submit(order, protective=True)
+        except BrokerRejected as e:
+            # the broker refused it: the id is spent and never reused; the runner counts it as a miss
+            self._note(p, "exit_rejected", reason, str(e))
+            return self._reprotect(p)
+        except (SubmitFailed, GuardRejected) as e:
             self._note(p, "exit_failed", reason, str(e))
             return self._reprotect(p)
         waited = 0.0
