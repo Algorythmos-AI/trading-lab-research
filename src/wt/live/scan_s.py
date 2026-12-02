@@ -198,6 +198,9 @@ class Universe:
 #   fresh news       the same read (DEC-0088 rule d), from the earlier of that 16:00 and 24 hours before the minute: is
 #                    there an item created in the 24 hours before it? A failed read is unknown (`news_unknown`)
 #   foreign          the asset list's name (universe.foreign_symbols, DEC-0088 rule c), passed in as `foreign`
+#   daily room       DEC-0088 rule a: from the same split-adjusted daily bars, prior sessions only, the 200-day SMA of
+#                    the closes and the highs of the last 252 sessions (setups_live.DailyRoom). Missing or under 200
+#                    sessions: unknown, and the name fails `room_unknown`
 #   MACD seed        the previous session's one-minute closes, 04:00-20:00, split-adjusted to today's basis, read with
 #                    the day context (DEC-0088 choice e). A failed read leaves no seed
 #   the leader       DEC-0088 rule b ranks every prefiltered name. A name that leads on its raw previous close and has
@@ -231,6 +234,12 @@ class MomSnap:
     traded_at: pd.Timestamp | None = None     # the last trade's time (UTC)
     day_volume: float | None = None           # today's daily bar volume, when the daily bar is today's
     minute_bar: tuple[pd.Timestamp, float] | None = None   # the snapshot's minute bar (start, volume)
+    split: float = 1.0                        # raw / split-adjusted previous close: a split effective today
+
+    @property
+    def prev_close(self) -> float:
+        """The previous close on today's share basis (the raw close over today's split factor)."""
+        return self.prev_close_raw / self.split
 
 
 def forming_volume(sn: MomSnap | None, closed: pd.DataFrame | None, now: Any) -> float | None:
@@ -285,13 +294,46 @@ def parse_mom_snapshot(snap: Any, day: dt.date, prev: dt.date) -> MomSnap | None
     return MomSnap(last, prev_close, bid, ask, traded.tz_convert("UTC"), day_v, mbar)
 
 
-def mom_prefilter(snaps: Mapping[str, Any], day: dt.date, prev: dt.date) -> dict[str, MomSnap]:
+def mom_prefilter(snaps: Mapping[str, Any], day: dt.date, prev: dt.date,
+                  splits: Mapping[str, float] | None = None) -> dict[str, MomSnap]:
+    """The names priced $2-$20 and up at least +30% on today's share basis. `splits`: raw / split-adjusted previous
+    close for the names with a split effective today (`split_factors`), so a forward split cannot hide a leader whose
+    raw change reads under +30% (DEC-0088 rule b)."""
+    from dataclasses import replace as _replace
     out = {}
     for sym in sorted(snaps):
         s = parse_mom_snapshot(snaps[sym], day, prev)
-        if s is not None and MOM_PRICE_PREFILTER[0] <= s.last <= MOM_PRICE_PREFILTER[1] \
-                and s.last / s.prev_close_raw - 1 >= MOM_CHANGE_PREFILTER - 1e-9:
+        if s is None:
+            continue
+        f = (splits or {}).get(sym, 1.0)
+        if f != 1.0:
+            s = _replace(s, split=f)
+        if MOM_PRICE_PREFILTER[0] <= s.last <= MOM_PRICE_PREFILTER[1] \
+                and s.last / s.prev_close - 1 >= MOM_CHANGE_PREFILTER - 1e-9:
             out[sym] = s
+    return out
+
+
+def split_factors(rest: Any, symbols: list[str], prev: dt.date, day: dt.date) -> dict[str, float]:
+    """Raw / split-adjusted close of the previous session for every symbol whose two differ: the splits effective
+    since then, today's included. Read once a session, in chunks; a failed read raises (the caller retries)."""
+    from wt.core.clock import et, to_utc_iso
+    start, end = to_utc_iso(et(prev, "00:00")), to_utc_iso(et(day, "00:00"))
+    out: dict[str, float] = {}
+    for i in range(0, len(symbols), SNAPSHOT_CHUNK):
+        chunk = symbols[i:i + SNAPSHOT_CHUNK]
+        raw = rest.bars(chunk, "1Day", start, end, feed="sip", adjustment="raw")
+        adj = rest.bars(chunk, "1Day", start, end, feed="sip", adjustment="split")
+        if not len(raw) or not len(adj):
+            continue
+        if "symbol" not in raw:
+            raw, adj = raw.assign(symbol=chunk[0]), adj.assign(symbol=chunk[0])
+        r = raw.groupby("symbol").c.last()
+        a = adj.groupby("symbol").c.last()
+        for sym in r.index.intersection(a.index):
+            rv, av = float(r[sym]), float(a[sym])
+            if rv > 0 and av > 0 and abs(rv / av - 1.0) > 1e-6:
+                out[str(sym)] = rv / av
     return out
 
 
@@ -382,6 +424,22 @@ class MomName:
     float_shares: float | None
     offering: bool | None
     seed: np.ndarray = field(default_factory=lambda: np.zeros(0))   # MACD seed closes (DEC-0088 choice e)
+    daily: Any = None                    # setups_live.DailyRoom, or None: unknown (DEC-0088 rule a)
+
+
+def daily_room(adj: pd.DataFrame | None, day: dt.date) -> Any:
+    """A name's daily resistance (DEC-0088 rule a) from its split-adjusted daily bars before `day`: the 200-day SMA of
+    the closes and the highs of the last 252 sessions. None when the bars are missing or under 200 sessions."""
+    from wt.live.setups_live import ROOM_HIGHS_N, ROOM_SMA_N, DailyRoom
+    if adj is None or not len(adj) or "h" not in adj or "c" not in adj:
+        return None
+    b = adj.assign(date=pd.to_datetime(adj.t, utc=True).dt.tz_convert(ET).dt.date).sort_values("date")
+    b = b[b.date < day].drop_duplicates("date", keep="last")
+    c, h = np.asarray(b.c, float), np.asarray(b.h, float)
+    if len(c) < ROOM_SMA_N or not np.all(np.isfinite(c[-ROOM_SMA_N:])):
+        return None
+    highs = tuple(float(x) for x in h[-ROOM_HIGHS_N:] if np.isfinite(x))
+    return DailyRoom(float(c[-ROOM_SMA_N:].mean()), highs)
 
 
 def seed_closes(bars: pd.DataFrame | None) -> np.ndarray:
@@ -406,7 +464,8 @@ class MomScanner:
     shares_asof: Any = None              # (symbol, date, SplitFactors) -> float | None
     cik_of: Any = None                   # symbol -> int | None
     sec: Any = sec_get
-    foreign: frozenset[str] = frozenset()   # DEC-0088 rule c: universe.foreign_symbols of the asset list
+    foreign: frozenset[str] | None = frozenset()   # DEC-0088 rule c: universe.foreign_symbols; None: unknown, all foreign
+    splits: dict[str, float] | None = None   # today's split factors (split_factors), read once a session
     names: dict[str, MomName] = field(default_factory=dict)
     bars: dict[str, pd.DataFrame] = field(default_factory=dict)
     scans: int = 0
@@ -417,7 +476,9 @@ class MomScanner:
         return self.sessions[-1]
 
     def snapshots(self) -> dict[str, MomSnap]:
-        return mom_prefilter(fetch_snapshots(self.rest, self.universe), self.day, self.prev)
+        if self.splits is None:                          # once a session; a failed read fails this scan, retried next
+            self.splits = split_factors(self.rest, self.universe, self.prev, self.day)
+        return mom_prefilter(fetch_snapshots(self.rest, self.universe), self.day, self.prev, self.splits)
 
     def _context(self, syms: list[str]) -> None:
         """Read the day context of names new to the scan. Each group of names is stored as soon as it is read, so a
@@ -468,7 +529,7 @@ class MomScanner:
                 off = offering_recent(got, since, pd.Timestamp(self.clock())) if got is not None else None
             base = pm[pm.symbol == s].reset_index(drop=True) if len(pm) else pd.DataFrame(columns=["t", "v"])
             sb = seed[seed.symbol == s] if len(seed) and "symbol" in seed else seed
-            self.names[s] = MomName(prev_close, base, sf, fl, off, seed_closes(sb))
+            self.names[s] = MomName(prev_close, base, sf, fl, off, seed_closes(sb), daily_room(a, self.day))
 
     def refresh_bars(self, syms: list[str], now: dt.datetime) -> None:
         """Today's closed one-minute bars from 04:00 for these names: new names whole, the rest from their last bar."""
@@ -532,7 +593,12 @@ class MomScanner:
         minute's volume, as keyword arguments of setups_live.mom_signals."""
         ctx = self.names.get(sym)
         return {"seed": ctx.seed if ctx is not None else None,
-                "live_volume": forming_volume(sn, self.bars.get(sym), now)}
+                "live_volume": forming_volume(sn, self.bars.get(sym), now), "daily": self.daily_room(sym)}
+
+    def daily_room(self, sym: str) -> Any:
+        """The name's daily resistance (DEC-0088 rule a), or None when unknown."""
+        ctx = self.names.get(sym)
+        return ctx.daily if ctx is not None else None
 
     def minute(self, now: dt.datetime) -> tuple[Any, dict[str, MomSnap]]:
         """One scan at `now`: (momentum.Scan, the prefilter's snapshots). Raises when a read fails, or while an
@@ -581,7 +647,8 @@ class MomScanner:
             off: bool | None = None
             bo: bool | None = False
             fr: bool | None = True                    # not read: the name fails on today's bars already
-            prev_close = ctx.prev_close if ctx is not None and ctx.prev_close is not None else sn.prev_close_raw
+            rk = True                                 # likewise
+            prev_close = ctx.prev_close if ctx is not None and ctx.prev_close is not None else sn.prev_close
             if s in early and ctx is not None and ctx.prev_close is not None:
                 win = window_volumes(ctx.base, self.sessions[-mom.RVOL_SESSIONS:], now_min)
                 base = pd.DataFrame({"symbol": [s] * len(win), "date": [d for d, _ in win],
@@ -589,12 +656,13 @@ class MomScanner:
                 base = features.adjust_pm_volume(base, ctx.splits, self.day)
                 rvol = mom.rvol_tod(vol, [float(x) for x in base.pm_volume]) if len(ctx.base) else None
                 fl, off, bo, fr = ctx.float_shares, ctx.offering, buy.get(s), fresh.get(s)
+                rk = ctx.daily is not None
             return mom.Reading(symbol=s, last=last, prev_close=prev_close, volume=vol, dollar_volume=dvol,
                                rvol=rvol, float_shares=fl, bid=sn.bid, ask=sn.ask, buyout=bo,
                                offering_recent=off, hod=max(hod, last),
                                hod_min=hod_min if hod >= last else now_min,
-                               vwap=vw if vw is not None else float("inf"), minute=now_min, fresh_news=fr,
-                               foreign=s in self.foreign)
+                               vwap=vw if vw is not None else float("inf"), minute=now_min, fresh_news=fr, room_known=rk,
+                               foreign=self.foreign is None or s in self.foreign)   # unknown: half size
         readings = {s: reading(s) for s in syms}
         for _ in range(MOM_LEADER_TRIES):             # DEC-0088 rule b: rank the leader on the split basis
             pool = [r for r in readings.values() if mom.leader_pool(r)]

@@ -693,9 +693,10 @@ def gap_stage(symbol: str, attempt: int, order: GapOrder, bars: pd.DataFrame, da
 #   * m2's level is read on the live price (DEC-0088 choice h): the next whole or half dollar over the price, or the
 #     day's high if nearer; a level the price has broken in the forming minute (over the newest close, at or under the
 #     price - $0.01) is the level being broken, so its trigger is live. With no live price, the newest close is used.
-#   * room to resistance (DEC-0088 rule a): the target level is the nearer of the day's high (the closed bars'), when
-#     it is over the entry, and the next whole or half dollar over the entry; no entry unless it is at
-#     least 2R away. Checked on the trigger here and again on the ask in the runner (`mom_room_ok`).
+#   * room to resistance is read on the DAILY chart (DEC-0088 rule a): the nearer, over the entry, of the 200-day SMA of
+#     the split-adjusted prior closes and the nearest prior daily high over the last 252 sessions; no entry unless it
+#     is at least 2R away, and none over the entry is blue sky. The intraday high is not resistance. Unknown daily
+#     bars: `room_unknown`. Checked on the trigger here and again on the ask in the runner (`mom_room_ok`).
 #   * MACD (DEC-0088 choice e): its EMAs run over the previous session's closes (the seed) then today's; while fewer
 #     than 35 closes exist it is undefined, and an undefined MACD is not a veto.
 #   * the 09:30 opening-auction bar is not read by the red-volume veto (DEC-0088 choice i).
@@ -733,7 +734,9 @@ ENTRY_LIFE_S = 60.0
 QUICK_FAIL_S = 180.0
 MOM_RISK_PCT = 1.0                   # % of book equity per trade (EXP-0051 risk_pct_per_trade)
 SIZE_PAD = 0.02                      # DEC-0086's size pad, replaced by DEC-0088 choice g (the worst fill); kept for record
-ROOM_R = 2.0                         # DEC-0088 rule a: the target level at least 2R over the entry
+ROOM_R = 2.0                         # DEC-0088 rule a: the daily level at least 2R over the entry
+ROOM_SMA_N = 200                     # the 200-day SMA of split-adjusted prior closes
+ROOM_HIGHS_N = 252                   # prior daily highs read, the last 252 sessions
 OPEN_AUCTION_MIN = 9 * 60 + 30       # DEC-0088 choice i: the 09:30 bar is not read by the red-volume veto
 MOM_ENTRIES_MAX = 4
 MOM_PER_NAME_MAX = 2
@@ -795,21 +798,26 @@ def macd_hist(closes: np.ndarray, seed: np.ndarray | None = None) -> float | Non
     return float(line[-1] - ema(line, sig)[-1])
 
 
-def room_level(entry: float, hod: float | None) -> float:
-    """DEC-0088 rule a: the nearer of the day's high (when over the entry) and the next whole or half dollar over it."""
-    lvl = half_dollar_above(entry)
-    return min(lvl, hod) if hod is not None and hod > entry + 1e-9 else lvl
+@dataclass(frozen=True)
+class DailyRoom:
+    """A name's daily-chart resistance (DEC-0088 rule a), from split-adjusted prior sessions only: the 200-day SMA of
+    the closes, and the daily highs of the last 252 sessions."""
+    sma200: float
+    highs: tuple[float, ...]
 
 
-def mom_room_ok(entry: float, stop: float, hod: float | None) -> bool:
-    """Room to resistance: (target level - entry) >= 2 x (entry - stop)."""
-    return room_level(entry, hod) - entry >= ROOM_R * (entry - stop) - 1e-9
+def daily_room_level(entry: float, d: DailyRoom) -> float | None:
+    """The nearer, over the entry, of the 200-day SMA and the nearest prior daily high; None: blue sky."""
+    over = [x for x in (d.sma200, *d.highs) if x > entry + 1e-9]
+    return min(over) if over else None
 
 
-def day_high(bars: pd.DataFrame) -> float | None:
-    """The day's high for the room rule: the closed bars' highest high. A live price over it is the move itself, so
-    an entry at or over it is at a new high of day and its level is the next whole or half dollar."""
-    return float(np.max(_arr(bars, "h"))) if len(bars) else None
+def mom_room_ok(entry: float, stop: float, d: DailyRoom | None) -> bool | None:
+    """Room to daily resistance: (level - entry) >= 2 x (entry - stop), or blue sky. None: the daily bars are unknown."""
+    if d is None:
+        return None
+    lvl = daily_room_level(entry, d)
+    return lvl is None or lvl - entry >= ROOM_R * (entry - stop) - 1e-9
 
 
 def bid_over_stop(bid: float | None, stop: float) -> bool:
@@ -966,10 +974,12 @@ def mom_vetoes(bars: pd.DataFrame, price: float, now_min_s: tuple[int, int], sig
 
 
 def mom_signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int],
-               seed: np.ndarray | None = None, live_volume: float | None = None) -> MomSignal:
+               seed: np.ndarray | None = None, live_volume: float | None = None,
+               daily: DailyRoom | None = None) -> MomSignal:
     """One entry on one candidate at a poll: "ok" when its pattern holds, the last trade is at or over its trigger,
-    no veto holds, the risk per share is inside its bounds and there is room to resistance (`no_room`, DEC-0088
-    rule a); otherwise the first reason it is not. `seed`, `live_volume`: `scan_s.MomScanner.live_inputs`."""
+    no veto holds, the risk per share is inside its bounds and there is room to daily resistance (`no_room`, or
+    `room_unknown` with no daily reading; DEC-0088 rule a); otherwise the first reason it is not. `seed`,
+    `live_volume`, `daily`: `scan_s.MomScanner.live_inputs`."""
     sig = m1_setup(bars) if code == "m1" else m2_setup(bars, price, live_volume)
     if sig.why != "ok" or sig.trigger is None or sig.stop is None:
         return sig
@@ -978,7 +988,10 @@ def mom_signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tu
         return replace(sig, why="risk_bounds")
     if price is None:
         return replace(sig, why="no_price")
-    if not mom_room_ok(sig.trigger, sig.stop, day_high(bars)):
+    room = mom_room_ok(sig.trigger, sig.stop, daily)
+    if room is None:
+        return replace(sig, why="room_unknown")
+    if not room:
         return replace(sig, why="no_room")
     veto = mom_vetoes(bars, price, now_min_s, sig, seed)
     if veto:
@@ -995,8 +1008,9 @@ def mom_risk_ok(entry: float, stop: float) -> bool:
 
 
 def mom_signals(bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int],
-                seed: np.ndarray | None = None, live_volume: float | None = None) -> dict[str, MomSignal]:
-    return {c: mom_signal(c, bars, price, now_min_s, seed, live_volume) for c in MOM_CODES}
+                seed: np.ndarray | None = None, live_volume: float | None = None,
+                daily: DailyRoom | None = None) -> dict[str, MomSignal]:
+    return {c: mom_signal(c, bars, price, now_min_s, seed, live_volume, daily) for c in MOM_CODES}
 
 
 def mom_choose(sigs: dict[str, MomSignal]) -> MomSignal | None:

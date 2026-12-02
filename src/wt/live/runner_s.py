@@ -512,8 +512,11 @@ def mom_inputs() -> tuple[list[str], Callable[[str, dt.date, Any], float | None]
     """(the DEC-0085 stock universe, a share-count reader on the split basis, the CIK map). The universe comes from
     data/daily/assets.parquet; a missing shares table leaves every float unknown (and every offering unread)."""
     from wt.data.edgar import SharesOutstanding
-    from wt.data.universe import ASSETS, stock_universe
-    universe = sorted(stock_universe(pd.read_parquet(ASSETS), active_only=True))
+    from wt.data.universe import ASSETS, foreign_symbols, stock_universe
+    _MOM_FOREIGN[0] = None
+    assets = pd.read_parquet(ASSETS)
+    universe = sorted(stock_universe(assets, active_only=True))
+    _MOM_FOREIGN[0] = foreign_symbols(assets)            # DEC-0088 rule c, from the same read (mom_foreign)
     try:
         cur: list[Any] = [None]
         so = SharesOutstanding(split_factors=lambda: cur[0])
@@ -530,13 +533,19 @@ def mom_inputs() -> tuple[list[str], Callable[[str, dt.date, Any], float | None]
     return universe, shares_asof, cik_of
 
 
-def mom_foreign() -> frozenset[str]:
-    """The foreign listings of the asset list (DEC-0088 rule c). An unreadable list gives none."""
+_MOM_FOREIGN: list[frozenset[str] | None] = [None]     # the classification of mom_inputs' own read of the assets
+
+
+def mom_foreign() -> frozenset[str] | None:
+    """The foreign listings of the asset list (DEC-0088 rule c): those of the read mom_inputs made, else a fresh read.
+    None when neither is available: the scan then sizes every name as foreign (half), never as domestic."""
+    if _MOM_FOREIGN[0] is not None:
+        return _MOM_FOREIGN[0]
     from wt.data.universe import ASSETS, foreign_symbols
     try:
         return foreign_symbols(pd.read_parquet(ASSETS))
-    except Exception:  # noqa: BLE001
-        return frozenset()
+    except Exception:  # noqa: BLE001 — unknown, not domestic
+        return None
 
 
 # ---- Gap Hunter: the day's primary -------------------------------------------------------------------------------------
@@ -2271,8 +2280,10 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             blockers.append("risk_bounds")                    # measured from the ask the entry pays, not the trigger
         if not blockers and q is not None and not sl.bid_over_stop(float(q[0]), want.stop):
             blockers.append("bid_at_stop")                    # DEC-0088 choice f
-        if not blockers and q is not None and not sl.mom_room_ok(float(q[1]), want.stop, sl.day_high(b)):
-            blockers.append("no_room")                        # DEC-0088 rule a, on the ask the entry pays
+        if not blockers and q is not None:                    # DEC-0088 rule a: daily room, on the ask the entry pays
+            room = sl.mom_room_ok(float(q[1]), want.stop, mscan.daily_room(sym) if mscan is not None else None)
+            if room is not True:
+                blockers.append("room_unknown" if room is None else "no_room")
         if not blockers and q is not None:
             limit = sl.entry_limit(float(q[1]))
             qty = sl.mom_shares(va.equity, factor, float(q[1]), want.stop, limit, va.settled_cash,

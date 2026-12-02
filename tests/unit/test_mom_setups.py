@@ -5,20 +5,21 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from mom_bars import bars, m1_rows, m1_tight_rows, m2_rows, warm
+from mom_bars import bars, m1_rows, m2_rows, warm
 
 from wt.live import setups_live as sl
 
 T8 = (8 * 60, 0)
+SKY = sl.DailyRoom(4.0, (4.5, 5.0))                           # daily resistance all under the entries: blue sky
 
 
 def test_m1_first_pullback():
-    s = sl.mom_signal("m1", bars(m1_rows()), 5.71, T8)
+    s = sl.mom_signal("m1", bars(m1_rows()), 5.71, T8, daily=SKY)
     assert (s.why, s.trigger, s.stop) == ("ok", 5.71, 5.62)
 
 
 def test_m1_waits_for_the_trigger_and_needs_light_pullback_volume():
-    assert sl.mom_signal("m1", bars(m1_rows()), 5.70, T8).why == "waiting"
+    assert sl.mom_signal("m1", bars(m1_rows()), 5.70, T8, daily=SKY).why == "waiting"
     rows = m1_rows()
     rows[-1] = (*rows[-1][:4], 150_000)                    # the pullback outweighs the leg
     assert sl.m1_setup(bars(rows)).why == "pullback_volume"
@@ -40,7 +41,7 @@ def test_m1_ten_percent_leg_with_fewer_than_three_higher_highs():
 
 
 def test_m2_level_break():
-    s = sl.mom_signal("m2", bars(m2_rows()), 5.51, T8)
+    s = sl.mom_signal("m2", bars(m2_rows()), 5.51, T8, daily=SKY)
     assert (s.why, s.trigger, s.stop) == ("ok", 5.51, 5.45)
 
 
@@ -98,7 +99,7 @@ def test_topping_tail_and_red_volume_vetoes():
 
 
 def test_a_vetoed_entry_says_its_first_veto():
-    assert sl.mom_signal("m1", bars(m1_rows()), 5.71, (9 * 60 + 30, 0)).why == "veto_open_minute"
+    assert sl.mom_signal("m1", bars(m1_rows()), 5.71, (9 * 60 + 30, 0), daily=SKY).why == "veto_open_minute"
 
 
 def test_risk_per_share_bounds():
@@ -316,17 +317,33 @@ def test_slippage_against_the_decision_quote():
 
 
 # ---- DEC-0088: the room rule and the execution choices --------------------------------------------------------------------
-def test_room_to_resistance_blocks_a_shallow_pullback_under_the_day_high():
-    s = sl.mom_signal("m1", bars(m1_tight_rows()), 5.71, T8)          # the day's high 5.73: 0.02 of room for 0.09 risk
+def test_daily_room_is_not_the_intraday_high():
+    # m1's trigger 5.71 sits 0.02 under the intraday high 5.73: that is not resistance (DEC-0088 rule a, revised)
+    s = sl.mom_signal("m1", bars(m1_rows()), 5.71, T8, daily=SKY)
+    assert (s.why, s.trigger, s.stop) == ("ok", 5.71, 5.62)
+
+
+def test_no_room_under_a_prior_daily_high():
+    near = sl.DailyRoom(4.0, (5.80, 6.40))                        # a prior daily high 0.09 over, for 0.09 of risk
+    s = sl.mom_signal("m1", bars(m1_rows()), 5.71, T8, daily=near)
     assert (s.why, s.trigger, s.stop) == ("no_room", 5.71, 5.62)
-    assert sl.mom_signal("m1", bars(m1_rows()), 5.71, T8).why == "ok"  # the level 6.00 is 0.29 over: room
 
 
-def test_room_level_is_the_nearer_of_the_day_high_and_the_next_half_dollar():
-    assert sl.room_level(5.71, 5.97) == 5.97 and sl.room_level(5.71, 6.20) == 6.00
-    assert sl.room_level(5.71, 5.71) == 6.00                         # at a new high of day: the half dollar
-    assert sl.room_level(6.00, None) == 6.50
-    assert sl.mom_room_ok(5.71, 5.62, 5.89) and not sl.mom_room_ok(5.71, 5.62, 5.88)
+def test_no_room_under_the_200_day_sma():
+    assert sl.mom_signal("m1", bars(m1_rows()), 5.71, T8, daily=sl.DailyRoom(5.85, ())).why == "no_room"
+    assert sl.mom_signal("m1", bars(m1_rows()), 5.71, T8, daily=sl.DailyRoom(5.89, ())).why == "ok"   # 2R exactly
+
+
+def test_daily_room_level_and_blue_sky():
+    d = sl.DailyRoom(6.20, (5.00, 6.05, 7.00))
+    assert sl.daily_room_level(5.71, d) == 6.05                    # the nearer of the SMA and the highs over the entry
+    assert sl.daily_room_level(7.50, d) is None                    # blue sky
+    assert sl.mom_room_ok(7.50, 7.40, d) is True
+
+
+def test_unknown_daily_bars_are_room_unknown():
+    assert sl.mom_room_ok(5.71, 5.62, None) is None
+    assert sl.mom_signal("m1", bars(m1_rows()), 5.71, T8).why == "room_unknown"
 
 
 def test_the_bid_must_be_a_cent_over_the_stop():
@@ -364,8 +381,8 @@ def test_m2_level_on_the_live_price():
     assert sl.m2_level(b, 5.49) == 5.50
     assert sl.m2_level(b, 5.51) == 5.50                               # broken in the forming minute: still 5.50
     assert sl.m2_level(b, 5.61) == 5.50 and sl.m2_level(b, 5.62) == 6.00   # up to the entry pad over the trigger
-    assert sl.mom_signal("m2", b, 5.49, T8, live_volume=90_000).why == "waiting"
-    assert sl.mom_signal("m2", b, 5.51, T8, live_volume=90_000).why == "ok"
+    assert sl.mom_signal("m2", b, 5.49, T8, live_volume=90_000, daily=SKY).why == "waiting"
+    assert sl.mom_signal("m2", b, 5.51, T8, live_volume=90_000, daily=SKY).why == "ok"
     low = bars(warm())                                                # newest close 5.40
     assert sl.m2_level(low, 5.98) == 6.00                             # far over the close: the next level, waiting
     assert sl.m2_setup(low, 5.98, 90_000).why == "no_pattern"

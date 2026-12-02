@@ -32,7 +32,8 @@ def path(bar_t: pd.Timestamp, o: float, h: float, low: float, c: float) -> list[
     return [(bar_t + pd.Timedelta(seconds=5 * k), p) for k, p in enumerate(px)]
 
 
-def tape_of(rows_from: dict[str, list[tuple]], spread: float = 0.02, start: str = "07:00") -> Tape:
+def tape_of(rows_from: dict[str, list[tuple]], spread: float = 0.02, start: str = "07:00",
+            daily_high: float = 4.01) -> Tape:
     """Today's bars: the flat pre-market, then `rows_from` rows from `start`, then flat to 10:30 at the last price."""
     (sym, rows), = rows_from.items()
     lead = PRE + [(4.95, 4.97, 4.93, 4.95, 1_000)] * ((pd.Timestamp(f"2024-01-01 {start}") -
@@ -47,7 +48,15 @@ def tape_of(rows_from: dict[str, list[tuple]], spread: float = 0.02, start: str 
     q = pd.DataFrame({"t": tr.t, "bp": tr.p - spread / 2, "ap": tr.p + spread / 2})
     news = [{"created_at": pd.Timestamp(f"{PREV} 18:00", tz="America/New_York").tz_convert("UTC").isoformat(),
              "symbols": [sym], "headline": "Company provides a business update"}]    # fresh news (DEC-0088 rule d)
-    return Tape({sym: pd.concat([prev, today], ignore_index=True)}, {sym: q}, trades={sym: tr}, news=news)
+    return Tape({sym: pd.concat([prev, today], ignore_index=True)}, {sym: q}, trades={sym: tr}, news=news,
+                daily={sym: daily_of(daily_high)})
+
+
+def daily_of(high: float = 4.01) -> pd.DataFrame:
+    """260 prior sessions flat at 4.00 (the previous close), highs at `high`: blue sky over the v2 entries by default."""
+    days = pd.bdate_range(end=str(PREV), periods=260)
+    t = [pd.Timestamp(f"{d.date()} 00:00", tz="America/New_York").tz_convert("UTC") for d in days]
+    return pd.DataFrame({"t": t, "o": 4.0, "h": high, "l": 3.99, "c": 4.0, "v": 1_000_000.0})
 
 
 @pytest.fixture
@@ -81,7 +90,7 @@ def closed_trade(code: str, entry: float, exit_: float, qty: int, n: int) -> lis
              "reason": "x", "code": code}]
 
 
-M1_BREAK = (5.67, 5.73, 5.66, 5.72, 40_000)                     # 07:50: trades through the 5.71 trigger, not
+M1_BREAK = (5.67, 5.73, 5.66, 5.72, 40_000)                     # 07:46: trades through the 5.71 trigger, not
 #                                                                 so far that it is over EMA9 + 2 ATR (about 5.739)
 
 
@@ -107,7 +116,7 @@ def test_first_pullback_then_half_off_and_the_trail(v2):
     rows = journal(v2)
     placed = one(rows, "entry_placed")
     assert placed["code"] == "m1" and placed["rank"] == 1 and placed["trigger"] == 5.71 and placed["stop"] == 5.62
-    assert "07:50:00" in placed["signal_t"] and placed["size"] == 0.5                  # first trade: half
+    assert "07:46:00" in placed["signal_t"] and placed["size"] == 0.5                  # first trade: half
     ask = placed["nbbo"][1]
     assert ask > placed["trigger"]                                     # the size is the ask's, not the trigger's
     assert placed["qty"] == sl.mom_shares(600.0, 0.5, ask, 5.62, placed["limit"], 600.0, 600, 600.0)
@@ -153,7 +162,7 @@ def test_flat_by_ten(v2):
     b = session(tape_of({"ABC": m1_day(creep)}, start="08:30"))
     rows = journal(v2)
     placed = one(rows, "entry_placed")
-    assert "09:20:00" in placed["signal_t"]
+    assert "09:16:00" in placed["signal_t"]
     closed = one(rows, "trade_closed")
     assert closed["reason"] == "time_1000"
     assert one(rows, "exit_signal")["reason"] == "time_1000"
@@ -341,9 +350,17 @@ def test_the_pdt_guard_refuses_a_fourth_day_trade_but_never_an_exit(v2):
     assert not [p for p in b.positions() if p.qty]
 
 
-def test_no_entry_without_room_to_resistance(v2):
-    from mom_bars import m1_tight_rows
-    b = session(tape_of({"ABC": m1_tight_rows() + [(5.67, 5.73, 5.66, 5.72, 40_000)]}))
+def test_no_entry_under_a_prior_daily_high(v2):
+    b = session(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}, daily_high=5.80))
     rows = journal(v2)
-    assert not events(rows, "entry_placed") and not b.orders                 # DEC-0088 rule a
+    assert not events(rows, "entry_placed") and not b.orders                 # DEC-0088 rule a, on the daily chart
     assert any(c.get("m1", {}).get("why") == "no_room" for r in events(rows, "mom_scan") for c in r["candidates"])
+
+
+def test_foreign_classification_reuses_the_first_read_and_never_turns_unknown_into_domestic(monkeypatch, tmp_path):
+    from wt.data import universe as uni
+    monkeypatch.setattr(uni, "ASSETS", tmp_path / "missing.parquet")
+    monkeypatch.setattr(runner_s, "_MOM_FOREIGN", [frozenset({"F"})])
+    assert runner_s.mom_foreign() == frozenset({"F"})                       # the classification of the first read
+    monkeypatch.setattr(runner_s, "_MOM_FOREIGN", [None])
+    assert runner_s.mom_foreign() is None                                   # unreadable: unknown, sized as foreign

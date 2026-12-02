@@ -24,8 +24,12 @@ On 2026-12-02, after DEC-0086 was accepted and before v2's first session, the ow
 method's own rules and to record some execution choices. The counts below come from the same study of the method's
 published 2026 sessions that DEC-0086 used (the owner's notes, kept privately). Only counts are cited here.
 
-- **Room to resistance** is a rule the method states again and again. DEC-0068 required 2:1 room. DEC-0086 listed
-  that as a way DEC-0068 differed from the method and dropped it. This record puts it back, in the method's own form.
+- **Room to resistance** is a rule the method states again and again. Its rulebook (the owner's private notes,
+  section 13, rule 10) reads it on the **daily** chart: the 200-day SMA and prior daily highs over the price, with
+  2× the planned risk to the first of them, or blue sky. For a first pullback the method's target is a retest of the
+  day's high and then the next half or whole dollar, so the intraday high is a target there, not resistance. DEC-0068
+  required 2:1 room to intraday levels. DEC-0086 listed that as a way DEC-0068 differed from the method and dropped it.
+  This record puts room back in the method's own daily form.
 - **The leader.** The method rejected 28 names in its sessions because they were not the leading gainer.
 - **Foreign listings.** US-listed names won 119 of 169 trades. Chinese names won 34 of 56.
 - **Fresh news.** Trades with news won 136 of 210 and trades without it won 98 of 179.
@@ -35,17 +39,21 @@ published 2026 sessions that DEC-0086 used (the owner's notes, kept privately). 
 
 ## The amendments (frozen, added to DEC-0086 "The rule (frozen)")
 
-### a. Room to resistance (an entry rule)
+### a. Room to daily resistance (an entry rule)
 
-- No entry unless (target level − entry) ≥ 2 × (entry − stop).
-- The target level is the nearer of:
-  - the day's high, if it is above the entry;
-  - the next whole or half dollar above the entry.
-- If the entry is at a new high of day, the next whole or half dollar is the level.
-- The day's high is the highest high of the closed one-minute bars from 04:00. A live price over it is the move
-  itself, so an entry at or over it is at a new high.
+- The level is the nearer, above the entry, of:
+  1. the 200-day SMA of the split-adjusted daily closes, prior sessions only;
+  2. the nearest prior daily high above the entry over the last 252 sessions (split basis, today excluded).
+- No entry unless (level − entry) ≥ 2 × (entry − stop). If neither is above the entry, it is blue sky and passes.
+- The intraday high and the next half or whole dollar are not resistance under this rule.
+- The daily bars are the ones the scanner already reads for each name's day context (about 400 days, split-adjusted).
+  If they are missing, or hold fewer than 200 prior sessions, the room is unknown: the name fails `room_unknown`. It
+  is counted with the scan's failures and never passes silently.
 - It is checked on the trigger when the signal is read (`no_room`), and again on the ask the entry pays when the order
   is decided (`no_room` blocker), as DEC-0086's code does for the risk bounds.
+- **Revision, 2026-12-02 (before merge).** The first draft of this record read room on the intraday chart (the day's
+  high and the next half dollar). That reading refused most first pullbacks, the method's main entry, and does not
+  match its rulebook. It was replaced by the daily reading above before the record was merged.
 
 ### b. The leader check (a scan rule)
 
@@ -57,7 +65,10 @@ published 2026 sessions that DEC-0086 used (the owner's notes, kept privately). 
     No symbol is journaled.
 - Otherwise the candidates are the top 3 qualifying names, as before.
 - The % change is on the session's split basis. A name that leads on its raw previous close and has no day context yet
-  has its context read, so a reverse split cannot make it the leader.
+  has its context read, so a reverse split cannot make it the leader. The snapshot prefilter puts the previous close
+  on today's basis with the session's split factors (raw over split-adjusted previous close, read once a session for
+  the universe), so a forward split cannot hide a leader whose raw change reads under +30%. If that read fails, the
+  scan fails that minute and reads it again the next.
 - A name with no closed bar today still takes part in the ranking. It fails the volume rule, so if it leads, the scan
   sits out.
 
@@ -73,6 +84,8 @@ published 2026 sessions that DEC-0086 used (the owner's notes, kept privately). 
 - **What the proxy misses.** A foreign company listed as "Common Stock" or "Common Shares" is not caught (many
   Canadian, Israeli and Bermudan issuers). A US business domiciled in Ireland or the UK and listed as "Ordinary
   Shares" is.
+- The classification comes from the same read of the asset list as the universe. If it is unavailable, every name is
+  sized as foreign: unknown is never treated as domestic.
 - The method's count is for Chinese names. The rule applies to every foreign listing, because the robot has no
   reliable country of operations.
 
@@ -119,12 +132,12 @@ rule, threshold or score above. No result of v2 was seen.
 
 ## The risk it takes
 
-- **Room to resistance will refuse most first pullbacks.** An m1 trigger sits under the leg's high, which is usually
-  the day's high. So m1 passes only when the pullback is deep and its newest bar is narrow: the room to the high must
-  be twice the pullback's own range.
-  - The synthetic first pullback the v2 tests used (a 2-cent room for 9 cents of risk) now fails with `no_room`.
-  - v2 may take fewer trades than DEC-0086's description suggests, and EXP-0059 may need longer to reach its minimum
-    of 30 closed trades.
+- **Names without 200 prior sessions fail `room_unknown`.** Recent listings, and names whose daily history the feed
+  does not hold, cannot trade. Many small-cap movers are recent listings. The journal counts the minutes this rule
+  fails a name.
+- **Room on the daily chart is coarse.** A gapper up +30% or more is often above every prior daily high in the last
+  year, so it reads as blue sky. The rule mostly bites on names still under a recent daily high or the 200-day SMA.
+- **Split adjustment.** The levels are only as good as the feed's split adjustment (DEC-0085).
 - **The leader check sits out whole minutes,** and a thin name up sharply on a few prints can hold the scan out until
   it fades or qualifies. The journal counts these minutes (`leader_failed`).
 - **The foreign test is a name proxy** (above).
@@ -139,12 +152,13 @@ rule, threshold or score above. No result of v2 was seen.
 ## Tests
 
 One unit test or more per rule and choice:
-- `tests/unit/test_mom_setups.py`: room, bid over the stop, worst-fill size, foreign halving, MACD seed and undefined
+- `tests/unit/test_mom_setups.py`: daily room (a prior daily high, the 200-day SMA, blue sky, unknown, and the
+  intraday high not counted), bid over the stop, worst-fill size, foreign halving, MACD seed and undefined
   MACD, m2 level and live volume, red volume and the auction bar.
-- `tests/unit/test_momentum_scan.py`: news before and after 09:30, news unknown, the leader.
+- `tests/unit/test_momentum_scan.py`: news before and after 09:30, news unknown, the leader, `room_unknown`.
 - `tests/unit/test_scan_s_mom.py`: the forming volume, the news read, the seed, foreign names, the leader on the split
-  basis.
-- `tests/unit/test_runner_s_mom.py`: a replayed day with no room takes no entry.
+  basis, the daily levels from prior sessions, and a name without them.
+- `tests/unit/test_runner_s_mom.py`: a replayed day under a prior daily high takes no entry.
 
 ## Disclosure (what was seen before this record)
 
@@ -154,5 +168,6 @@ One unit test or more per rule and choice:
   - with news against without, 136 of 210 against 98 of 179, which are not comparable rates;
   - news after 09:30 making no difference;
   - 28 rejections for not leading;
-  - room to resistance as a repeated stated rule.
+  - room to resistance as a repeated stated rule, read on the daily chart (the rulebook, section 13, rule 10; cited by
+    number only).
 - **Not seen:** any result of v2 on any data. It has never run, and no backtest of it has been run.

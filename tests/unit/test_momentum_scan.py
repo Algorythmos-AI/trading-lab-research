@@ -11,7 +11,7 @@ from wt.scanner import momentum as m
 def reading(**kw) -> m.Reading:
     base = dict(symbol="AAA", last=6.50, prev_close=5.00, volume=2_000_000.0, dollar_volume=12_000_000.0, rvol=20.0,
                 float_shares=4_000_000.0, bid=6.49, ask=6.51, buyout=False, offering_recent=False, hod=6.80,
-                hod_min=8 * 60, vwap=6.00, minute=8 * 60, fresh_news=True)
+                hod_min=8 * 60, vwap=6.00, minute=8 * 60, fresh_news=True, room_known=True)
     base.update(kw)
     return m.Reading(**base)
 
@@ -145,3 +145,8 @@ def test_a_foreign_listing_is_a_candidate_marked_foreign():
     s = m.scan([reading(symbol="F", foreign=True)])
     assert m.failures(reading(foreign=True)) == []
     assert [(c.symbol, c.size, c.foreign) for c in s.candidates] == [("F", 1.0, True)]
+
+
+def test_a_name_without_a_daily_chart_fails_room_unknown():
+    assert m.failures(reading(room_known=False)) == ["room_unknown"]
+    assert m.scan([reading(room_known=False)]).failed == {"room_unknown": 1}
