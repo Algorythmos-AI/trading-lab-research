@@ -187,3 +187,23 @@ def test_no_entry_before_seven_and_nothing_sent_unextended(v2):
     rows = journal(v2)
     minutes = [r["minute"] for r in events(rows, "mom_scan")]
     assert minutes[0] == "07:00" and max(minutes) < "10:00"
+
+
+def test_a_restart_in_a_trade_resumes_its_watched_exit(v2):
+    from wt.live.replay import ReplayCrash
+    after = [(5.80, 6.05, 5.90, 6.02, 80_000), (6.02, 6.15, 6.00, 6.12, 60_000), (6.12, 6.14, 5.95, 5.97, 60_000)]
+    tape = tape_of({"ABC": m1_day(after)})
+    clock = ReplayClock(at(6, 55), crash_at=at(7, 47, 45))            # after the half, before the trail exit
+    broker = BarFillBroker(clock, tape, SESS)
+    with pytest.raises(ReplayCrash):
+        runner_s.run(DAY, poll_s=10.0, broker=broker, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                     sleep_fn=clock.sleep, environ=KEYS)
+    clock2 = ReplayClock(at(7, 48))
+    broker._rc = clock2
+    clock2.hooks.insert(0, broker.advance)
+    runner_s.run(DAY, poll_s=10.0, broker=broker, rest=ReplayREST(clock2, tape, SESS), now_fn=clock2.now,
+                 sleep_fn=clock2.sleep, environ=KEYS)
+    rows = journal(v2)
+    assert len(events(rows, "entry_placed")) == 1 and len(events(rows, "partial_filled")) == 1
+    assert one(rows, "trade_closed")["reason"] == "under_prior_low"
+    flat_and_watched(broker, rows)

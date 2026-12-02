@@ -34,9 +34,8 @@ export const GAP_HUNTER = {
   alertPrefix: "paper-s:",
   /** The strategy tag on its orders and journal rows. */
   tag: "S",
-  /** Gap Hunter v2 (DEC-0086, HYP-0076) replaced DEC-0068's rule on 2026-12-02. */
-  decision: "DEC-0086",
-  hypothesis: "HYP-0076",
+  decision: "DEC-0068",
+  hypothesis: "HYP-0071",
 } as const;
 
 /** The stock rule that ran before Gap Hunter. Its job may still report for a while; nothing expects it to. */
