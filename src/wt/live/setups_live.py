@@ -690,7 +690,8 @@ def gap_stage(symbol: str, attempt: int, order: GapOrder, bars: pd.DataFrame, da
 #   * a leg is the run of bars up to the newest bar before the pullback, each with a higher high than the one before;
 #     its "3 bars" are the bars that made a higher high; its swing low is the lowest low of the run and its start bar.
 #   * ATR(14) is the mean true range of the last 14 closed bars; the session VWAP uses each bar's (h + l + c) / 3.
-#   * the entry price the risk bounds are measured on is the trigger.
+#   * the risk bounds and the size are measured from the ask at the decision (the price the limit buy pays), not the
+#     trigger: `mom_signal` checks them on the trigger, and the runner again on the ask (`mom_risk_ok`).
 MOM_TRIAL = "HYP-0076"
 MOM_CODES = ("m1", "m2")
 MOM_START_MIN = 7 * 60               # 07:00 New York: the scan and the entries begin
@@ -745,7 +746,7 @@ def half_dollar_above(price: float, strict: bool = True) -> float:
 
 
 def _arr(bars: pd.DataFrame, col: str) -> np.ndarray:
-    return bars[col].to_numpy(float)
+    return np.asarray(bars[col], dtype=float)
 
 
 def atr(bars: pd.DataFrame, n: int = ATR_N) -> float | None:
@@ -911,6 +912,12 @@ def mom_signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tu
     return sig
 
 
+def mom_risk_ok(entry: float, stop: float) -> bool:
+    """The risk per share from the price the entry pays: at least $0.03 and at most 5% of it."""
+    risk = entry - stop
+    return RISK_MIN - 1e-9 <= risk <= RISK_MAX_PCT * entry + 1e-9
+
+
 def mom_signals(bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int]) -> dict[str, MomSignal]:
     return {c: mom_signal(c, bars, price, now_min_s) for c in MOM_CODES}
 
@@ -995,10 +1002,13 @@ def mom_exit_step(s: MomExit, now: pd.Timestamp, now_min: int, bid: float | None
     return None
 
 
-def mom_on_half(s: MomExit) -> None:
-    """The first target sold: the stop goes to the entry."""
+def mom_on_half(s: MomExit, newest_bar: Any = None) -> None:
+    """The first target sold: the stop goes to the entry. `newest_bar`: the start of the newest closed bar at the
+    sale. The rest's bar rules start after it: a bar that closed before the half sold is not read for them."""
     s.half_done = True
     s.stop = max(s.stop, s.entry)
+    if newest_bar is not None:
+        s.last_bar = str(newest_bar)
 
 
 # ---- v2 day limits and size ----------------------------------------------------------------------------------------------

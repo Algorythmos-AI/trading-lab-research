@@ -66,7 +66,7 @@ and counts, never a symbol, a price or an error's text. The journal event each p
 | Gap Hunter is in a trade / closed its trade | 3 on the fill; the recovery notice on the close | `paper-s:position` | `entry_filled`, `trade_closed` | Information: the day's entry filled, then the trade closed at the R shown (`?R` when it is unknown). No symbol or price: the topic is public. The page shows the trade |
 | Gap Hunter armed with new entries off | 4, once a day | `paper-s:entries-off` | `refuse_to_arm` | Armed with entries off for the count of reasons shown. Exits are still managed. Each reason is a `refuse_to_arm` row; some also page on their own (lease, stop rule, not paper) |
 | Gap Hunter's poll keeps failing | 5, once a day | `paper-s:loop-error` | `loop_error` | 3 polls in a row failed. It keeps trying every poll. Read the `loop_error` rows; if they repeat with a position open, check the account holds a stop |
-| Gap Hunter has no quotes for an open position | 4, once a day | `paper-s:data-timeout` | `data_timeout` | Quotes for an open position failed for 2 minutes. Exits that need a quote wait; the resting stop still protects it. Check the data feed (`keys-and-feeds.md`) |
+| Gap Hunter has no quotes for an open position | 4, once a day | `paper-s:data-timeout` | `data_timeout`, or `watch_blind` under Gap Hunter v2 | Quotes for an open position failed for 2 minutes. Exits that need a quote wait; the resting stop still protects it. Under Gap Hunter v2 (HYP-0076, DEC-0086) no stop rests before the open: the runner watches the stop on the bid, so while the bid is unreadable nothing protects the position. Check the data feed (`keys-and-feeds.md`) at once |
 | Gap Hunter did not start today | 4 (5 with a position open), once a day | `paper-s:watch-not-started` | none: from the publish job (`wt.ops.gap_watch`) | The market has been open 5 minutes and the paper-s job has no run today. Check the timer (`systemctl list-timers wt-paper-s`) and the job log. Resolves when a run starts |
 | Gap Hunter is not running in the session | 4 (5 with a position open), once a day | `paper-s:watch-ended` | none: from the publish job | Today's run was refused, failed, hit its deadline or ended before the close. A restart refused by its preflight is never retried: with a position open only its resting stop protects it. The heartbeat and job log say why |
 | Gap Hunter's process is gone | 5, once a day | `paper-s:watch-dead` | none: from the publish job | The heartbeat says running but no process holds the `paper-s-runner` lock. Check `systemctl status wt-paper-s` |
@@ -78,3 +78,16 @@ and counts, never a symbol, a price or an error's text. The journal event each p
 Not paged for sleeve S (the job runner does these for paper B only): a latch found after the session, and an
 exits-only start after a failed preflight. A failed preflight refuses `paper-s` outright; a position it holds keeps
 its GTC stop until the next session that starts, and the publish job pages `paper-s:watch-ended` for it.
+
+## Gap Hunter v2: the stop the runner watches
+
+Under HYP-0076 (DEC-0086) the stock desk trades from 07:00 New York, when the broker takes limit orders only. No stop
+order rests at the broker while the runner runs: it sells with a limit at the bid when the bid reaches the stop
+(`wt.oms.watched`). So:
+
+- DEC-0073's X3 (a position with no resting stop for two polls) does not apply to a watched position, and X5 (stop
+  fills under their stop) cannot fire, since no stop order fills. A watched position with no fresh bid is journaled
+  `watch_blind` and paged as `paper-s:data-timeout` after 2 minutes.
+- If the runner dies with a position open, nothing protects it until systemd restarts the job (`paper-s` restarts on
+  failure). After the close the watch ends and an open position gets a resting GTC stop, as on any other day.
+

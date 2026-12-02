@@ -244,3 +244,18 @@ def test_shares_risk_and_the_settled_cash_cap():
     assert sl.mom_shares(600.0, 1.0, 5.71, 5.62, 5.81, 600.0, 600, 700.0) == 54
     assert sl.mom_shares(600.0, 1.0, 5.71, 5.62, 5.81, 100.0, 600, 700.0) == 17    # settled cash / limit
     assert sl.mom_shares(600.0, 1.0, 5.71, 5.62, 5.81, 0.0, 600, 700.0) == 0
+
+
+def test_the_rest_ignores_a_bar_that_closed_before_the_half_sold():
+    rows = [(5.80, 5.95, 5.85, 5.93, 50_000), (5.93, 5.99, 5.80, 5.97, 50_000)]   # newest: low under its predecessor's
+    b = bars(rows, start="08:00")
+    s = ex(new_high=True)
+    sl.mom_on_half(s, b.t.iloc[-1])
+    assert sl.mom_exit_step(s, now(2), 482, 5.96, 5.97, b) is None         # the half sold after it closed
+    s = ex(new_high=True)
+    sl.mom_on_half(s)
+    assert sl.mom_exit_step(s, now(2), 482, 5.96, 5.97, b) == ("all", "under_prior_low")
+
+
+def test_risk_from_the_price_the_entry_pays():
+    assert sl.mom_risk_ok(5.71, 5.62) and not sl.mom_risk_ok(5.64, 5.62) and not sl.mom_risk_ok(6.00, 5.62)

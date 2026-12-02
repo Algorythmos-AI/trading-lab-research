@@ -856,7 +856,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
     prior_sessions: list[dt.date] = []
     prev_close = "16:00"
     try:
-        cal = rest.calendar((day - dt.timedelta(days=40)).isoformat(), (day + dt.timedelta(days=10)).isoformat())
+        # 60 days back: Gap Hunter v2 reads 30 sessions of filings and 20 of baselines (DEC-0086)
+        cal = rest.calendar((day - dt.timedelta(days=60)).isoformat(), (day + dt.timedelta(days=10)).isoformat())
         if day not in set(cal.date):
             log("no_session", day=day)
             return
@@ -1008,6 +1009,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 account_unsaved = True
         if p.origin == "entry":
             pager.fire("paper-s:position", "Gap Hunter is in a trade",
+                       "Its entry filled and its stop is watched by the runner (no stop rests before the open). "
+                       "The session's journal (entry_filled) has the trade." if isinstance(p, MomPlan) else
                        "Its entry filled and its stop rests. The session's journal (entry_filled) has the trade.", 3)
         log("entry_filled", trade_id=p.trade_id, symbol=p.symbol, qty=p.filled_qty, price=p.avg_entry,
             nbbo=nbbo(p.symbol), **({"code": p.code} if isinstance(p, (GapPlan, MomPlan)) else {}),
@@ -2124,8 +2127,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
     def mom_entries(now: dt.datetime) -> None:
         """Each poll with nothing in play: the scan when a minute has closed, then the highest-ranked candidate
         whose trigger is live on its last trade, with no veto and no day-limit lockout, takes the entry."""
-        if mscan is None:
-            return
+        if mscan is None or plan is not None:
+            return                                            # in play: the poll is the watched stop's, never a scan's
         mom_scan(now)
         if plan is not None or not mom_cands:
             return
@@ -2189,9 +2192,11 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             else:
                 pager.resolve("paper-s:clock-skew", "Sleeve S clock check: ok", "Clock skew is back in range.")
         qty, limit, factor = 0, 0.0, mday.size_factor(c.size)
+        if not blockers and q is not None and not sl.mom_risk_ok(float(q[1]), want.stop):
+            blockers.append("risk_bounds")                    # measured from the ask the entry pays, not the trigger
         if not blockers and q is not None:
             limit = sl.entry_limit(float(q[1]))
-            qty = sl.mom_shares(va.equity, factor, want.trigger, want.stop, limit, va.settled_cash,
+            qty = sl.mom_shares(va.equity, factor, float(q[1]), want.stop, limit, va.settled_cash,
                                 guard.limits.max_qty, min(va.equity, guard.limits.max_notional))
             if qty < 1:
                 blockers.append("cash_not_settled" if va.settled_cash < limit else "size_zero")
@@ -2238,6 +2243,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         st = sl.MomExit(entry=float(p.avg_entry), stop0=float(stop0), qty0=int(p.filled_qty),
                         fill_at=pd.Timestamp(now).isoformat(), ref=max(float(p.avg_entry), float(last or 0.0)))
         p.wt["mx"] = asdict(st)
+        p.wt["t1"] = st.t1                                    # the page's first target
         store.save(p)
         return st
 
@@ -2314,7 +2320,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 log("partial_filled", trade_id=p.trade_id, symbol=p.symbol, code=p.code, qty=sold, limit=px,
                     reason=reason, state=p.state)
                 if p.state == "in_position":
-                    sl.mom_on_half(st)
+                    sl.mom_on_half(st, b.t.iloc[-1] if len(b) else None)
                     p.wt["mx"] = asdict(st)
                     oms.move_stop(p, st.stop)
                     log("stop_moved", trade_id=p.trade_id, symbol=p.symbol, code=p.code, stop=st.stop,

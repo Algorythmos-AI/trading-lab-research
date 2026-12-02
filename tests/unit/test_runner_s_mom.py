@@ -89,6 +89,8 @@ def flat_and_watched(b: BarFillBroker, rows: list[dict]) -> None:
     assert not [p for p in b.positions() if p.qty]
     assert all(o.extended_hours and o.type == "limit" for o in b.orders.values())    # no stop, no market order
     assert not events(rows, "unprotected") and not events(rows, "execution_stop")
+    for fault in ("watch_blind", "mom_scan_failed", "mom_price_failed"):
+        assert not events(rows, fault), fault
 
 
 def test_first_pullback_then_half_off_and_the_trail(v2):
@@ -98,6 +100,9 @@ def test_first_pullback_then_half_off_and_the_trail(v2):
     placed = one(rows, "entry_placed")
     assert placed["code"] == "m1" and placed["rank"] == 1 and placed["trigger"] == 5.71 and placed["stop"] == 5.62
     assert "07:46:00" in placed["signal_t"] and placed["size"] == 0.5                  # first trade: half
+    ask = placed["nbbo"][1]
+    assert ask > placed["trigger"]                                     # the size is the ask's, not the trigger's
+    assert placed["qty"] == sl.mom_shares(600.0, 0.5, ask, 5.62, placed["limit"], 600.0, 600, 600.0)
     filled, closed = one(rows, "entry_filled"), one(rows, "trade_closed")
     assert filled["code"] == "m1" and closed["trial"] == "HYP-0076"
     part = one(rows, "partial_filled")
@@ -177,7 +182,8 @@ def test_an_unknown_float_trades_at_half_size(v2, monkeypatch):
     assert placed["size"] == 0.5
     full = sl.mom_shares(600.0, 1.0, 5.71, 5.62, placed["limit"], 600.0, 600, 600.0)
     assert placed["qty"] < full
-    assert [c["size"] for c in events(rows, "mom_scan")[-1]["candidates"]] in ([0.5], [])
+    decided = next(r for r in events(rows, "mom_scan") if r["candidates"])
+    assert [c["size"] for c in decided["candidates"]] == [0.5]
     flat_and_watched(b, rows)
 
 
