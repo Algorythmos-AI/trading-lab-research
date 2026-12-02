@@ -669,7 +669,7 @@ def gap_hunter_live(rows: list[dict[str, Any]], folder: Path, session: str | Non
         rule = stop_rule.load("S")
     except Exception:  # noqa: BLE001
         pass
-    counted = stop_rule.rs_of(rows)
+    counted = stop_rule.rs_of(rows, rule)          # the rule's own scope (DEC-0066 note of 2026-12-02)
     xs = sorted({str(r.get("code")) for r in rows if r.get("event") == "execution_stop" and r.get("new_latch")
                  and isinstance(r.get("code"), str) and re.fullmatch(r"X[1-9]", str(r.get("code")))}) \
         if latched else []

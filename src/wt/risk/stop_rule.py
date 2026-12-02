@@ -11,6 +11,11 @@ The runner evaluates it at arming time (`wt.live.runner_b`) and, when it fires, 
 reason that starts with STOP_RULE_PREFIX: `make reset-latch` then refuses to clear it unless the reason names a
 decision record (`wt.risk.virtual_account.reset_latch`). The weekly scorecard prints where the rule stands.
 Thresholds live in the config, never here; changing one is a new decision record.
+
+A rule may carry a scope (`counts: {trial: HYP-xxxx, since: YYYY-MM-DD}` under its `stop_rule`): then the cumulative
+R and the review count only the closed trades journaled with that `trial` on a `day` on or after `since`, and earlier
+trials' trades are left out (sleeve S, DEC-0066 note of 2026-12-02). Without the key every closed trade counts, as
+before. The date trigger is the same either way.
 """
 from __future__ import annotations
 
@@ -37,6 +42,11 @@ class StopRule:
     cum_r_max_loss: float
     review_at_trades: int
     stop_date: dt.date
+    trial: str | None = None       # the scope: only this trial's trades count ...
+    since: dt.date | None = None   # ... journaled on a day on or after this one
+
+    def scope_text(self) -> str:
+        return f"{self.trial} since {self.since.isoformat()}" if self.trial and self.since else "all trials"
 
 
 @dataclass(frozen=True)
@@ -57,15 +67,36 @@ def load(strategy: str = "B", path: Path | None = None) -> StopRule | None:
     decision = str(raw["decision"])
     if not DECISION_ID.fullmatch(decision):
         raise ValueError(f"stop_rule.decision must be a decision record id, not {decision!r}")
+    trial, since = _scope(raw.get("counts"))
     return StopRule(decision=decision, cum_r_max_loss=float(raw["cum_r_max_loss"]),
-                    review_at_trades=int(raw["review_at_trades"]), stop_date=date)
+                    review_at_trades=int(raw["review_at_trades"]), stop_date=date, trial=trial, since=since)
 
 
-def rs_of(rows: Iterable[dict[str, Any]]) -> list[float]:
-    """The R of each of B's entry-origin closed trades with a real exit, once per trade id, in journal order."""
+def _scope(raw: Any) -> tuple[str | None, dt.date | None]:
+    """`stop_rule.counts`: absent means every trial counts; present, it needs both a trial id and a date."""
+    if raw is None:
+        return None, None
+    if not isinstance(raw, Mapping) or not raw.get("trial") or not raw.get("since"):
+        raise ValueError(f"stop_rule.counts needs both a trial and a since date, not {raw!r}")
+    trial = str(raw["trial"])
+    if not re.fullmatch(r"HYP-\d{4}", trial):
+        raise ValueError(f"stop_rule.counts.trial must be a hypothesis id, not {trial!r}")
+    since = raw["since"]
+    if not isinstance(since, dt.date):
+        since = dt.date.fromisoformat(str(since))
+    return trial, since
+
+
+def rs_of(rows: Iterable[dict[str, Any]], rule: StopRule | None = None) -> list[float]:
+    """The R of each entry-origin closed trade with a real exit, once per trade id, in journal order. With a scoped
+    rule, only the trades journaled with its trial on a day on or after its date (a row without both counts not)."""
     out: list[float] = []
+    trial = rule.trial if rule is not None and rule.since is not None else None
+    since = rule.since.isoformat() if rule is not None and rule.since is not None else ""
     for t in g2.trades(rows):
         if t.get("exit_price_estimated"):
+            continue
+        if trial is not None and (t.get("trial") != trial or str(t.get("day") or "")[:10] < since):
             continue
         r = t.get("R")
         if isinstance(r, (int, float)) and not isinstance(r, bool):
@@ -75,7 +106,7 @@ def rs_of(rows: Iterable[dict[str, Any]]) -> list[float]:
 
 def evaluate(rule: StopRule, rows: Iterable[dict[str, Any]], today: dt.date) -> Stop | None:
     """The first trigger that holds, in the order written in the record, or None."""
-    rs = rs_of(rows)
+    rs = rs_of(rows, rule)
     n, cum = len(rs), sum(rs)
     if n and cum <= rule.cum_r_max_loss + 1e-9:          # "at or under", robust to the last bits of a float sum
         return Stop("cum_r", f"cumulative {cum:+.2f}R over {n} trades, at or under {rule.cum_r_max_loss:+.1f}R")
@@ -95,13 +126,14 @@ def latch_reason(stop: Stop, rule: StopRule) -> str:
 
 def state_line(rule: StopRule, rows: Iterable[dict[str, Any]], today: dt.date) -> str:
     """One scorecard line: where each trigger stands today, and whether one has fired."""
-    rs = rs_of(rows)
+    rs = rs_of(rows, rule)
     n, cum = len(rs), sum(rs)
     hi_text = "not yet measured"
     if n >= rule.review_at_trades:
         _, hi = bootstrap_ci(rs)
         hi_text = f"CI95 upper bound of E[R] {hi:+.3f}"
     fired = evaluate(rule, rows, today)
-    return (f"- Stop rule ({rule.decision}): cumulative {cum:+.2f}R of {rule.cum_r_max_loss:+.1f}R · "
+    scope = f", {rule.scope_text()}" if rule.trial and rule.since else ""
+    return (f"- Stop rule ({rule.decision}{scope}): cumulative {cum:+.2f}R of {rule.cum_r_max_loss:+.1f}R · "
             f"{n} of {rule.review_at_trades} trades to the review ({hi_text}) · stop date {rule.stop_date.isoformat()}"
             + (f" · **FIRED: {fired.kind}, {fired.detail}**" if fired else ""))
