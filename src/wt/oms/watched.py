@@ -1,0 +1,72 @@
+"""The order manager for a stop the runner watches (DEC-0086, Gap Hunter v2): no stop order rests at the broker.
+
+Before 09:30 the broker takes limit orders only, and only those marked for extended hours fill. So, while `watch` is
+on, everything this manager sends is a limit order with `extended_hours`, time in force day:
+
+  the entry   a limit buy at the plan's limit (the ask plus the lesser of $0.10 and 3%), not a stop-limit;
+  an exit     a limit sell at the price the caller gives (the bid less the same pad). An exit asked for "at the
+              market" (a path shared with the other rules) is priced by `exit_price(symbol)`; with no price it is
+              not sent (GuardRejected), and the runner asks again at its next poll;
+  the stop    none is placed or resized, and reconcile does not place one: the runner sells when the bid is at or
+              under the plan's stop (`wt.live.setups_live.mom_exit_step`).
+
+With `watch` off (after the close, when an open position must keep a resting GTC stop overnight) it is MultiOMS.
+Everything else, the order ids, the guard, the confirmed cancels, the part sales, is MultiOMS's.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from wt.core.types import Order
+from wt.oms.manager import GuardRejected, TradePlan
+from wt.oms.multi import MultiOMS, MultiPlan
+
+
+class WatchedOMS(MultiOMS):
+    def __init__(self, *args: Any, exit_price: Callable[[str], float | None] | None = None, **kw: Any) -> None:
+        super().__init__(*args, **kw)
+        self.watch = True
+        self.exit_price = exit_price
+
+    @property
+    def watches_stops(self) -> bool:
+        return self.watch
+
+    def _entry_order(self, p: TradePlan) -> Order:
+        if not self.watch:
+            return super()._entry_order(p)
+        return Order(p.entry_id, p.symbol, "buy", p.qty, "limit", limit_price=round(p.limit, 2), tif="day",
+                     extended_hours=True)
+
+    def _sell_order(self, cid: str, symbol: str, qty: int, limit_price: float | None, market: bool) -> Order:
+        if not self.watch:
+            return super()._sell_order(cid, symbol, qty, limit_price, market)
+        px = limit_price
+        if market or px is None:
+            px = self.exit_price(symbol) if self.exit_price is not None else None
+        if px is None or px <= 0:
+            raise GuardRejected("a watched exit needs a limit price (no fresh bid)")
+        return Order(cid, symbol, "sell", qty, "limit", limit_price=round(px, 2), tif="day", extended_hours=True)
+
+    def ensure_stop(self, p: TradePlan) -> None:
+        if not self.watch:
+            super().ensure_stop(p)
+
+    def _place_stop(self, p: MultiPlan, qty: int) -> None:
+        if not self.watch:
+            super()._place_stop(p, qty)
+
+    def move_stop(self, p: MultiPlan, new_stop: float) -> bool:
+        """The watched stop moves in the plan only (nothing rests to replace)."""
+        if not self.watch:
+            return super().move_stop(p, new_stop)
+        new_stop = round(float(new_stop), 2)
+        if p.state != "in_position" or new_stop <= p.stop + 1e-9:
+            return False
+        if p.stop0 is None:
+            p.stop0 = p.stop
+        self._note(p, "stop_moved", p.stop, new_stop, "watched")
+        p.stop = new_stop
+        self._persist(p)
+        return True
