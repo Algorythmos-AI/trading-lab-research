@@ -152,3 +152,33 @@ def test_no_blind_market_sale_from_the_open(tmp_path):
     oms.exit_price = lambda s: 5.70
     oms.exit_now(p, None, reason="time_1000", market=True)
     assert [o.type for o in b.orders.values() if o.side == "sell"] == ["market"]
+
+
+def test_a_missed_entry_lookup_still_cancels_a_listed_remainder(tmp_path):
+    """Review fix 2: get_order missing the working entry is not proof it is gone. The open-orders list decides: a
+    listed remainder is cancelled by id, so it cannot buy after the shares were sold."""
+    b, oms = rig(tmp_path)
+    p = MultiPlan(date="2026-12-01", strategy="S", symbol="ABC", qty=20, trigger=5.71, limit=5.81, stop=5.62,
+                  target=0.0)
+    oms.place_entry(p)
+    b.fill(p.entry_id, 5.75, qty=8)
+    oms.sync(p)
+    assert p.state == "entry_working" and p.filled_qty == 8
+    real = b.get_order
+    b.get_order = lambda cid: None if cid == p.entry_id else real(cid)
+    oms.cancel_entry_remainder(p)
+    assert b.orders[p.entry_id].status.value == "canceled" and p.state == "in_position"
+
+
+def test_a_listed_remainder_whose_cancel_is_not_confirmed_is_not_called_gone(tmp_path):
+    b, oms = rig(tmp_path)
+    p = MultiPlan(date="2026-12-01", strategy="S", symbol="ABC", qty=20, trigger=5.71, limit=5.81, stop=5.62,
+                  target=0.0)
+    oms.place_entry(p)
+    b.fill(p.entry_id, 5.75, qty=8)
+    oms.sync(p)
+    real = b.get_order
+    b.get_order = lambda cid: None if cid == p.entry_id else real(cid)
+    b.cancel = lambda cid: None                                   # the cancel never lands
+    oms.cancel_entry_remainder(p)
+    assert p.state == "entry_working" and p.log[-1][0] == "entry_cancel_unconfirmed"

@@ -417,14 +417,23 @@ class OMS:
         self._note(p, "stop_placed", p.stop, want)
         self._persist(p)
 
+    def _listed(self, cid: str) -> bool:
+        return any(o.client_order_id == cid for o in self._live(self.b.open_orders()))
+
     def cancel_entry_remainder(self, p: TradePlan) -> None:
+        """Cancel what is left of the entry. The remainder counts as gone only when the broker reports it terminal or
+        it is confirmed absent: a lookup that misses (None) is checked against the open-orders list, and a listed
+        order is cancelled by id, so a live buy can never fill after the shares it bought were sold."""
         e = self.b.get_order(p.entry_id)
-        if e is not None and not e.status.terminal:
-            self.b.cancel(p.entry_id)
-            ok, e = self._confirm_terminal(p.entry_id)
-            if not ok:
-                self._note(p, "entry_cancel_unconfirmed")
-                return
+        if e is None or not e.status.terminal:
+            if e is not None or self._listed(p.entry_id):
+                self.b.cancel(p.entry_id)
+                ok, e = self._confirm_terminal(p.entry_id)
+                if ok and e is None and self._listed(p.entry_id):
+                    ok = False                       # unknown to the lookup but still listed: not confirmed gone
+                if not ok:
+                    self._note(p, "entry_cancel_unconfirmed")
+                    return
         if e is not None:
             self._record_fill(p, e)
         self._note(p, "entry_remainder_canceled", p.qty - p.filled_qty)
