@@ -1,0 +1,78 @@
+# EXP-0061: Gap Hunter v2 coverage replay. Counts only: frozen before any run, the smoke day included.
+# No exits, no R, no P&L for v2. The method trader's own win, loss and exit fields are never read.
+experiment: EXP-0061
+decision: DEC-0086
+hypotheses: [HYP-0076]
+status: registered                  # registered 2026-12-02; run once on the final integration SHA (see `freeze.code`)
+family: none                        # a coverage measurement: no trial; config/trial_registry.yaml is untouched
+related: [EXP-0059]                 # the forward paper experiment this check precedes; DEC-0088 amends DEC-0086 (concurrent)
+question: >
+  On the method's 2026 traded names, how often would Gap Hunter v2's scan have qualified the name at the trader's entry
+  minute, listed it in its top three at or before that minute, and had an m1 or m2 trigger live within five minutes of it;
+  and when not, which rule or veto stood in the way?
+driver: scripts/replay_check_v2.py
+freeze:
+  code: the integration SHA the run is made on, filled in by a dated note after the run (DEC-0088 and the v2 execution
+    PRs merge first; the harness runs on whatever momentum and setups functions that SHA has)
+  input:
+    what: the owner's private notes of the method's published 2026 sessions, the traded rows (kept outside this repo)
+    sha256: a5091e5954e7305675b04c7c9fc2782027c7811486122a070881e07f37a53598
+    rows: 398
+    fields_read: [date, sym, entry_et, first_alert_et, tape_check]   # a whitelist at load; nothing else is kept
+    never_read: [result, exit, reasons, market, price, stop_cents, catalyst, pattern, "every other field"]
+  thresholds: unchanged. Only mechanical bug fixes may follow from this check, never a threshold change: this is the
+    same sample the thresholds were described from.
+time:
+  minute: entry_et when present, else first_alert_et; counts reported split by which one was used
+  in_window: "07:00 <= minute < 09:30"           # the primary set
+  late_window: "09:30 <= minute < 10:00"         # evaluated, reported separately (the extended entry window)
+  out_of_window: before 07:00 or from 10:00      # counted, not evaluated
+  scan_at: "minute M at M:00:05 New York (the runner's SETTLE_S), on one-minute bars closed through M-1"
+  scan_span: "07:00 to the later of 09:29 and the day's latest evaluated minute + 5, never past 09:59"
+measures:                           # per evaluated row, then summed; codes and counts only
+  a_qualified: qualified by wt.scanner.momentum.failures at the entry minute; else every failing code and the first
+  b_top3: in Scan.candidates at any scan from 07:00 to the entry minute; also, separately, ranked 1-3 among the
+    qualifying names (so an unknown float dropped from the candidates is visible), and float_unknown_dropped
+  c_trigger: an m1 or m2 mom_signal "ok" at any minute from M-5 to M+5
+  c_and_b: c at a minute at which the name was also in Scan.candidates
+  d_blocker: when not c, the first veto_* code found searching M, M-1, M+1, M-2, ...; with none, the m1 and m2 reasons at M
+  per_day: distinct names v2 listed in its candidates from 07:00 to 09:29 that the trader did not trade that day (a count)
+approximations:
+  universe: Alpaca's asset list (active and inactive) through wt.data.universe.stock_universe, and of those only the
+    names with a 2026 daily bar. The host's universe file is refreshed weekly; this one is read once at run time
+  candidate_set: >
+    per day, the union of (a) names whose daily high is at least 1.30x the previous session's raw close and (b) names
+    whose 04:00-10:00 one-hour bars reach 1.30x that close, with a high of at least $2 and a low of at most $20 (the
+    range touched $2-20), plus every name the trader traded that day. The whole-market minute snapshot of the live scan
+    is not recorded history; a name outside this set could not have passed the +30% rule, so the ranking among
+    qualifying names is the live one up to names the union misses. Both parts are counted separately per day
+  snapshot: the replay's snapshot (wt.live.replay.ReplayREST): last trade = the newest closed bar's close; previous
+    close = the previous session's raw daily bar
+  quotes: two passes per day. Pass 1 has no quote; a name-minute whose only failure is spread_unknown, and the traded
+    name at its entry minute, then get the SIP quote as of the scan time (quotes endpoint, sort desc, limit 1); pass 2
+    reruns the day with them. Every other name-minute already fails a rule the quote cannot change
+  trigger_price: the live trigger compares the last trade with the trigger on every poll. Here minute t is live when
+    bar t's high reaches the trigger, at price max(trigger, open of bar t); otherwise the price is bar t-1's close
+  context: prior-session daily bars (raw and split) and 04:00-10:00 minute bars come from the real client (closed
+    windows before the day, no look-ahead); today's bars, snapshots, quotes and news are served as of the scan clock
+  float: data/edgar shares tables when present; unknown otherwise, and the run says which
+  news: the scanner's own reader (Alpaca news, DEC-0081); it serves nothing before 2026-04-29, so earlier days read no
+    buyout and are reported as their own bucket
+  offering: the SEC submissions reader the scanner uses, one read per CIK per run
+exclusions:                         # counted, never evaluated
+  - rows with no date (3)
+  - rows with neither entry_et nor first_alert_et (132)
+  - out-of-window rows (above)
+  - a day the market calendar does not list as a session
+  - repeated (date, symbol, minute) rows: evaluated once, counted
+breakdowns: [time source, tape_check code (ok, price_off, no_bars, near_date, none), news era (before or from 2026-04-29)]
+outputs:
+  cache: one JSON per day in the scratch directory given by --out (counts and codes only, never a symbol); deleted
+    after the summary is written into results.json here
+  results: research/experiments/EXP-0061-gap-hunter-v2-coverage-replay/results.json, added with a dated note
+  never: [a symbol, a price, a headline, a setup name, the trader's result or exit fields]
+smoke:
+  day: "2026-12-01"
+  what: one session through --live-check, a plumbing check of the harness end to end; its cache is deleted before the
+    full run and its counts are not part of the result
+rate_limit: at most 1,000 market-data requests a minute
