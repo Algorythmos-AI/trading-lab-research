@@ -1,0 +1,189 @@
+"""wt.live.runner_s in Gap Hunter v2 mode (HYP-0076, DEC-0086), replayed on synthetic pre-market days.
+
+The runner's own loop, gates, scan, entries, watched exits and order manager run unchanged; the replay harness supplies
+the clock, the data as of the clock (bars, quotes, trades and snapshots from 04:00) and a broker that fills only
+extended-hours limit orders before the open. Prices are made up; no market data is read.
+"""
+from __future__ import annotations
+
+import json
+
+import pandas as pd
+import pytest
+from mom_bars import m1_rows, m2_rows
+from spec_bars import minute_bars
+from test_runner_s import DAY, KEYS, NEXT, PREV, at, events, journal, one
+from test_runner_s import env as env  # noqa: F401 — the shared state fixture
+
+from wt.live import runner_s
+from wt.live import setups_live as sl
+from wt.live.replay import BarFillBroker, ReplayClock, ReplayREST, Tape
+from wt.risk.virtual_account import VirtualAccount
+
+pytestmark = pytest.mark.replay
+
+SESS = {PREV: ("09:30", "16:00"), DAY: ("09:30", "10:30"), NEXT: ("09:30", "16:00")}
+PRE = [(4.90, 4.92, 4.88, 4.90, 1_000)] * 180                  # 04:00-06:59, under +30% on the 4.00 close
+
+
+def path(bar_t: pd.Timestamp, o: float, h: float, low: float, c: float) -> list[tuple[pd.Timestamp, float]]:
+    """A minute's trades every five seconds: the open, then the high, then the low, then the close."""
+    px = [o] * 4 + [h] * 4 + [low] * 3 + [c]
+    return [(bar_t + pd.Timedelta(seconds=5 * k), p) for k, p in enumerate(px)]
+
+
+def tape_of(rows_from: dict[str, list[tuple]], spread: float = 0.02, start: str = "07:00") -> Tape:
+    """Today's bars: the flat pre-market, then `rows_from` rows from `start`, then flat to 10:30 at the last price."""
+    (sym, rows), = rows_from.items()
+    lead = PRE + [(4.95, 4.97, 4.93, 4.95, 1_000)] * ((pd.Timestamp(f"2024-01-01 {start}") -
+                                                      pd.Timestamp("2024-01-01 07:00")).seconds // 60)
+    last = rows[-1][3]
+    rows = lead + list(rows)
+    rows += [(last, last + 0.005, last - 0.005, last, 5_000)] * (390 - len(rows))
+    today = minute_bars(rows, start_et="04:00", day=str(DAY))
+    prev = minute_bars([(4.0, 4.01, 3.99, 4.0, 2_000)] * 390, day=str(PREV))
+    trades = [x for r in today.itertuples() for x in path(r.t, r.o, r.h, r.l, r.c)]
+    tr = pd.DataFrame(trades, columns=["t", "p"])
+    q = pd.DataFrame({"t": tr.t, "bp": tr.p - spread / 2, "ap": tr.p + spread / 2})
+    return Tape({sym: pd.concat([prev, today], ignore_index=True)}, {sym: q}, trades={sym: tr})
+
+
+@pytest.fixture
+def v2(env, monkeypatch):  # noqa: F811
+    """HYP-0076 switched on, a universe of one name with a 4M float and no SEC filer number, no news."""
+    monkeypatch.setattr(runner_s, "switched_on", lambda: frozenset({"HYP-0076"}))
+    monkeypatch.setattr(runner_s, "mom_inputs", lambda: (["ABC"], lambda s, d, f: 4_000_000.0, lambda s: None))
+    return env
+
+
+def session(tape: Tape, start=(6, 55)):
+    clock = ReplayClock(at(*start))
+    broker = BarFillBroker(clock, tape, SESS)
+    runner_s.run(DAY, poll_s=10.0, broker=broker, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                 sleep_fn=clock.sleep, environ=KEYS)
+    return broker
+
+
+def preload(*rows: dict) -> None:
+    for r in rows:
+        runner_s.log(r.pop("event"), **r)
+
+
+def closed_trade(code: str, entry: float, exit_: float, qty: int, n: int) -> list[dict]:
+    tid = f"{DAY}-S-OLD-{n}"
+    return [{"event": "entry_filled", "trade_id": tid, "symbol": "OLD", "qty": qty, "price": entry, "code": code},
+            {"event": "trade_closed", "trade_id": tid, "day": str(DAY), "trial": "HYP-0076", "symbol": "OLD",
+             "entry": entry, "exit": exit_, "qty": qty, "R": (exit_ - entry) / 0.1, "origin": "entry",
+             "reason": "x", "code": code}]
+
+
+M1_BREAK = (5.67, 5.73, 5.66, 5.72, 40_000)                     # 07:46: trades through the 5.71 trigger, not
+#                                                                 so far that it is over EMA9 + 2 ATR (about 5.739)
+
+
+def m1_day(after: list[tuple]) -> list[tuple]:
+    return m1_rows() + [M1_BREAK] + after
+
+
+def flat_and_watched(b: BarFillBroker, rows: list[dict]) -> None:
+    assert not [p for p in b.positions() if p.qty]
+    assert all(o.extended_hours and o.type == "limit" for o in b.orders.values())    # no stop, no market order
+    assert not events(rows, "unprotected") and not events(rows, "execution_stop")
+
+
+def test_first_pullback_then_half_off_and_the_trail(v2):
+    after = [(5.80, 6.05, 5.90, 6.02, 80_000), (6.02, 6.15, 6.00, 6.12, 60_000), (6.12, 6.14, 5.95, 5.97, 60_000)]
+    b = session(tape_of({"ABC": m1_day(after)}))
+    rows = journal(v2)
+    placed = one(rows, "entry_placed")
+    assert placed["code"] == "m1" and placed["rank"] == 1 and placed["trigger"] == 5.71 and placed["stop"] == 5.62
+    assert "07:46:00" in placed["signal_t"] and placed["size"] == 0.5                  # first trade: half
+    filled, closed = one(rows, "entry_filled"), one(rows, "trade_closed")
+    assert filled["code"] == "m1" and closed["trial"] == "HYP-0076"
+    part = one(rows, "partial_filled")
+    assert part["reason"] == "first_target" and part["qty"] == filled["qty"] // 2
+    assert closed["reason"] == "under_prior_low" and closed["R"] > 0
+    assert one(rows, "stop_moved")["stop"] == pytest.approx(filled["price"])
+    scans = events(rows, "mom_scan")
+    assert scans and all("symbol" not in json.dumps(r.get("candidates")) for r in scans)
+    flat_and_watched(b, rows)
+
+
+def test_a_stop_on_the_bid(v2):
+    b = session(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}))
+    rows = journal(v2)
+    closed = one(rows, "trade_closed")
+    assert closed["reason"] == "stop" and closed["R"] < 0
+    assert one(rows, "exit_signal")["reason"] == "stop"
+    flat_and_watched(b, rows)
+
+
+def test_a_level_break(v2):
+    after = [(5.48, 5.56, 5.47, 5.54, 70_000), (5.54, 5.55, 5.40, 5.42, 50_000)]
+    b = session(tape_of({"ABC": m2_rows() + after}))
+    rows = journal(v2)
+    placed = one(rows, "entry_placed")
+    assert placed["code"] == "m2" and placed["trigger"] == 5.51 and placed["stop"] == 5.45
+    assert one(rows, "trade_closed")["reason"] == "stop"
+    flat_and_watched(b, rows)
+
+
+def test_flat_by_ten(v2):
+    creep = [(5.74 + 0.004 * i, 5.76 + 0.004 * i, 5.73 + 0.004 * i, 5.75 + 0.004 * i, 20_000) for i in range(44)]
+    b = session(tape_of({"ABC": m1_day(creep)}, start="08:30"))
+    rows = journal(v2)
+    placed = one(rows, "entry_placed")
+    assert "09:16:00" in placed["signal_t"]
+    closed = one(rows, "trade_closed")
+    assert closed["reason"] == "time_1000"
+    assert one(rows, "exit_signal")["reason"] == "time_1000"
+    flat_and_watched(b, rows)
+
+
+def test_a_spread_refusal(v2):
+    b = session(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}, spread=0.30))
+    rows = journal(v2)
+    assert not events(rows, "entry_placed")
+    assert any(r["failed"].get("spread") for r in events(rows, "mom_scan"))
+    assert not b.orders
+
+
+def test_the_give_back_stop(v2):
+    preload(*closed_trade("m1", 5.0, 5.2, 40, 1), *closed_trade("m2", 5.0, 4.9, 45, 2))   # +8, then -4.50 of 6 a R
+    b = session(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}))
+    rows = journal(v2)
+    assert not events(rows, "entry_placed") and not b.orders
+    assert events(rows, "mom_day_block")[0]["why"] == "give_back"
+
+
+def test_the_settled_cash_cap(v2):
+    va = VirtualAccount(settled_cash=100.0)
+    runner_s.VA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    va.save(runner_s.VA_PATH)
+    b = session(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}))
+    rows = journal(v2)
+    placed = one(rows, "entry_placed")
+    assert placed["qty"] == int(100.0 // placed["limit"])                   # under the 1%-risk size of 27
+    assert placed["qty"] < sl.mom_shares(600.0, 0.5, 5.71, 5.62, placed["limit"], 600.0, 600, 600.0)
+    flat_and_watched(b, rows)
+
+
+def test_an_unknown_float_trades_at_half_size(v2, monkeypatch):
+    monkeypatch.setattr(runner_s, "mom_inputs", lambda: (["ABC"], lambda s, d, f: None, lambda s: None))
+    preload(*closed_trade("m1", 5.0, 5.1, 30, 1))                           # a winner today: no other halving
+    b = session(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}))
+    rows = journal(v2)
+    placed = one(rows, "entry_placed")
+    assert placed["size"] == 0.5
+    full = sl.mom_shares(600.0, 1.0, 5.71, 5.62, placed["limit"], 600.0, 600, 600.0)
+    assert placed["qty"] < full
+    assert [c["size"] for c in events(rows, "mom_scan")[-1]["candidates"]] in ([0.5], [])
+    flat_and_watched(b, rows)
+
+
+def test_no_entry_before_seven_and_nothing_sent_unextended(v2):
+    rows_ = m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])
+    session(tape_of({"ABC": rows_}))
+    rows = journal(v2)
+    minutes = [r["minute"] for r in events(rows, "mom_scan")]
+    assert minutes[0] == "07:00" and max(minutes) < "10:00"

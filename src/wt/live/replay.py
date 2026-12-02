@@ -67,9 +67,10 @@ class Tape:
     quotes: dict[str, pd.DataFrame] = field(default_factory=dict)
     daily: dict[str, pd.DataFrame] = field(default_factory=dict)
     news: list[dict[str, Any]] = field(default_factory=list)     # {"created_at", "symbols", "headline"}
+    trades: dict[str, pd.DataFrame] = field(default_factory=dict)   # optional: columns t (UTC), p; the last trade
 
     def __post_init__(self) -> None:
-        for book in (self.bars, self.quotes, self.daily):
+        for book in (self.bars, self.quotes, self.daily, self.trades):
             for sym, df in list(book.items()):
                 d = df.copy()
                 d["t"] = pd.to_datetime(d["t"], utc=True)
@@ -83,6 +84,16 @@ class Tape:
             return pd.DataFrame(columns=["t", "o", "h", "l", "c", "v"])
         s, n = _utc(start), _utc(now)
         return df[(df.t >= s) & (df.t + MINUTE <= n)].reset_index(drop=True)
+
+    def trade_at(self, symbol: str, now: Any) -> tuple[float, pd.Timestamp] | None:
+        """The last recorded trade at or before `now`, or None (a tape without trades has none)."""
+        df = self.trades.get(symbol)
+        if df is None or not len(df):
+            return None
+        seen = df[df.t <= _utc(now)]
+        if not len(seen):
+            return None
+        return float(seen.p.iloc[-1]), pd.Timestamp(seen.t.iloc[-1])
 
     def quote_at(self, symbol: str, now: Any) -> tuple[float, float, pd.Timestamp] | None:
         """The last recorded quote at or before `now`, or None (no recorded quote is no quote: never made up)."""
@@ -220,8 +231,7 @@ class ReplayREST:
             if not len(pm) or pbar is None:
                 return None
             last = pm.iloc[-1]
-            return {"dailyBar": pbar, "latestTrade": {"t": (pd.Timestamp(last.t) + MINUTE).isoformat(),
-                                                      "p": float(last.c)}, **quote}
+            return {"dailyBar": pbar, "latestTrade": self._last_trade(sym, now, last), **quote}
         df = self.tape.closed_bars(sym, o, min(_utc(now), _utc(c)))
         if not len(df):
             return None
@@ -230,8 +240,15 @@ class ReplayREST:
         return {"dailyBar": {"t": _utc(dt.datetime.combine(day, dt.time(0), tzinfo=ET)).isoformat(),
                              "o": float(df.o.iloc[0]), "h": float(df.h.max()), "l": float(df.l.min()),
                              "c": float(last.c), "v": float(df.v.sum())},
-                "latestTrade": {"t": (pd.Timestamp(last.t) + MINUTE).isoformat(), "p": float(last.c)},
+                "latestTrade": self._last_trade(sym, now, last),
                 **({"prevDailyBar": pbar} if pbar is not None else {}), **quote}
+
+    def _last_trade(self, sym: str, now: dt.datetime, last_bar: Any) -> dict[str, Any]:
+        """The tape's own last trade when it records trades; otherwise the last closed bar's close, at its end."""
+        tr = self.tape.trade_at(sym, now)
+        if tr is not None:
+            return {"t": tr[1].isoformat(), "p": tr[0]}
+        return {"t": (pd.Timestamp(last_bar.t) + MINUTE).isoformat(), "p": float(last_bar.c)}
 
     def news(self, symbols: list[str], start: Any, end: Any) -> list[dict[str, Any]]:
         """The tape's news items for these symbols created in [start, end], never past the clock."""

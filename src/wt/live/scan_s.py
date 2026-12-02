@@ -397,7 +397,7 @@ class MomScanner:
             base = pm[pm.symbol == s].reset_index(drop=True) if len(pm) else pd.DataFrame(columns=["t", "v"])
             self.names[s] = MomName(prev_close, base, sf, fl, off)
 
-    def _bars(self, syms: list[str], now: dt.datetime) -> None:
+    def refresh_bars(self, syms: list[str], now: dt.datetime) -> None:
         """Today's closed one-minute bars from 04:00 for these names: new names whole, the rest from their last bar."""
         from wt.core.clock import et, to_utc_iso
         cut = pd.Timestamp(now).floor("min")
@@ -446,7 +446,7 @@ class MomScanner:
         if not syms:
             return mom.scan([]), snaps
         self._context(syms)
-        self._bars(syms, now)
+        self.refresh_bars(syms, now)
         buy = self._buyouts(syms, now)
         now_min = minute_of_day(now)
         readings = []
