@@ -723,3 +723,17 @@ def test_foreign_classification_reuses_the_first_read_and_never_turns_unknown_in
     assert runner_s.mom_foreign() == frozenset({"F"})                       # the classification of the first read
     monkeypatch.setattr(runner_s, "_MOM_FOREIGN", [None])
     assert runner_s.mom_foreign() is None                                   # unreadable: unknown, sized as foreign
+
+
+def test_a_held_names_bar_read_never_waits_longer_than_the_stop_can(v2, monkeypatch):
+    """Review (#796): the held name's minute bars are read before its stop; slow bars must not hold the stop up."""
+    waits = []
+    real = runner_s.with_deadline
+
+    def spy(fn, *a, deadline_s=None, **kw):
+        if getattr(fn, "__name__", "") == "mom_bars":
+            waits.append(deadline_s)
+        return real(fn, *a, deadline_s=deadline_s, **kw) if deadline_s is not None else real(fn, *a, **kw)
+    monkeypatch.setattr(runner_s, "with_deadline", spy)
+    run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}))
+    assert waits and max(waits) <= 3.0 and runner_s.MOM_HELD_BARS_S <= 3.0
