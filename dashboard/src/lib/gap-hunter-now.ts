@@ -22,7 +22,8 @@ const bool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null)
 const day = (v: unknown): string | null => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 const stamp = (v: unknown): string | null => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : null);
 const code = (v: unknown): string | null => (typeof v === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(v) ? v : null);
-const rule = (v: unknown): string | null => (typeof v === "string" && /^e[1-9]$/.test(v) ? v : null);
+/** A rule code: e1 to e4 (DEC-0068) or m1 and m2 (Gap Hunter v2, DEC-0086). */
+const rule = (v: unknown): string | null => (typeof v === "string" && /^[em][1-9]$/.test(v) ? v : null);
 /** A stock symbol, or null: anything else the host could send is not shown. */
 const symbol = (v: unknown): string | null => (typeof v === "string" && /^[A-Z][A-Z0-9.]{0,9}$/.test(v) ? v : null);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -130,6 +131,18 @@ export interface Live {
   xLatched: string[];
   stopRule: StopRule | null;
   rotation: { names: number | null; changes: number | null; live: boolean; done: string | null } | null;
+  /** Gap Hunter v2 (HYP-0076): the newest minute scan, in counts and codes. Null on DEC-0068's days. */
+  v2: V2Scan | null;
+}
+
+export interface V2Scan {
+  /** The New York minute of the newest scan, "HH:MM". */
+  minute: string | null;
+  qualifying: number | null;
+  candidates: { rank: number | null; size: number | null }[];
+  entries: number | null;
+  /** Why no new entry may be taken today, as a code (entries_max, give_back, ...), or null. */
+  dayBlock: string | null;
 }
 
 export function readLive(raw: Raw | null): Live | null {
@@ -140,6 +153,7 @@ export function readLive(raw: Raw | null): Live | null {
   const saf = isObj(raw.safety) ? raw.safety : null;
   const sr = isObj(saf?.stop_rule) ? (saf.stop_rule as Raw) : null;
   const rot = isObj(raw.rotation) ? raw.rotation : null;
+  const v2 = isObj(raw.v2) ? raw.v2 : null;
   return {
     enabled: bool(raw.enabled),
     kill: bool(raw.kill),
@@ -178,6 +192,15 @@ export function readLive(raw: Raw | null): Live | null {
     xLatched: arr(saf?.x_latched).filter((x): x is string => typeof x === "string" && /^X[1-9]$/.test(x)),
     stopRule: sr ? { decision: typeof sr.decision === "string" && /^DEC-\d{4}$/.test(sr.decision) ? sr.decision : null, trades: count(sr.trades), sumR: num(sr.sum_r), maxLossR: num(sr.max_loss_r), reviewAt: count(sr.review_at), stopDate: day(sr.stop_date) } : null,
     rotation: rot ? { names: count(rot.names), changes: count(rot.changes), live: bool(rot.live) === true, done: code(rot.done) } : null,
+    v2: v2
+      ? {
+          minute: typeof v2.minute === "string" && /^\d{2}:\d{2}$/.test(v2.minute) ? v2.minute : null,
+          qualifying: count(v2.qualifying),
+          candidates: arr(v2.candidates).flatMap((x) => (isObj(x) ? [{ rank: count(x.rank), size: num(x.size) }] : [])),
+          entries: count(v2.entries),
+          dayBlock: code(v2.day_block),
+        }
+      : null,
   };
 }
 
@@ -196,7 +219,35 @@ export const RULE_WORDS: Readonly<Record<string, { words: string; tone: Tone }>>
   closed: { words: "Window over", tone: "neutral" },
 };
 
-export const ruleWords = (why: string | null) => (why ? RULE_WORDS[why] ?? { words: why, tone: "neutral" as Tone } : { words: "No answer this minute", tone: "neutral" as Tone });
+/** Gap Hunter v2's entries (m1, m2): a trigger is live on the last trade, not an order resting at the broker. */
+export const V2_RULE_WORDS: Readonly<Record<string, { words: string; tone: Tone }>> = {
+  ok: { words: "Trigger live", tone: "info" },
+  waiting: { words: "Waiting for its trigger", tone: "neutral" },
+  no_pattern: { words: "Nothing yet", tone: "neutral" },
+  pullback_volume: { words: "Not ready", tone: "neutral" },
+  bar_volume: { words: "Not ready", tone: "neutral" },
+  risk_bounds: { words: "Stop out of bounds", tone: "neutral" },
+  no_price: { words: "No last trade", tone: "warn" },
+};
+
+export const ruleWords = (why: string | null, code: string | null = null) => {
+  if (!why) return { words: "No answer this minute", tone: "neutral" as Tone };
+  if (code?.startsWith("m")) {
+    if (why.startsWith("veto_")) return { words: "Held back", tone: "neutral" as Tone };
+    return V2_RULE_WORDS[why] ?? { words: why.replaceAll("_", " "), tone: "neutral" as Tone };
+  }
+  return RULE_WORDS[why] ?? { words: why, tone: "neutral" as Tone };
+};
+
+/** Why v2 takes no new entry today. */
+const DAY_BLOCK_WORDS: Readonly<Record<string, string>> = {
+  before_window: "before 07:00",
+  window_closed: "its entry window is over",
+  after_0930_not_green: "after the open it needs a green day",
+  entries_max: "the day's entries are used",
+  give_back: "it gave back too much of the day's gain",
+};
+export const dayBlockWords = (why: string | null) => (why ? DAY_BLOCK_WORDS[why] ?? why.replaceAll("_", " ") : null);
 
 /** Why there was no pick. */
 const PICK_WHY: Readonly<Record<string, string>> = {
@@ -237,6 +288,8 @@ const EVENT_WORDS: Readonly<Record<string, { words: string; tone: Tone }>> = {
   kill_state: { words: "Kill switch changed", tone: "warn" },
   END_OF_DAY_NOT_FLAT: { words: "Not flat at the close", tone: "bad" },
   session_end: { words: "Session ended", tone: "neutral" },
+  mom_day_block: { words: "Day limit: no new entries", tone: "neutral" },
+  watch_blind: { words: "No bid to watch the stop", tone: "warn" },
 };
 const WHY_WORDS: Readonly<Record<string, string>> = {
   target: "first target",
@@ -268,14 +321,14 @@ export interface Clock {
   minute: number;
   open: number | null;
   close: number | null;
-  /** 08:30 New York to the close + 15: the minutes the host publishes this block every minute. */
+  /** 06:50 New York to the close + 15: the minutes the host publishes this block every minute. */
   inWindow: boolean;
 }
 
 export function clockAt(now: Date): Clock {
   const { day: today, minute } = nyNow(now);
   const s = sessionOf(today);
-  const inWindow = s.open !== null && s.close !== null && minute >= 8 * 60 + 30 && minute <= s.close + 15;
+  const inWindow = s.open !== null && s.close !== null && minute >= 6 * 60 + 50 && minute <= s.close + 15;
   return { today, minute, open: s.open, close: s.close, inWindow };
 }
 
@@ -345,6 +398,15 @@ export function hero(l: Live | null, c: Clock): Hero {
       const line = ready.length > 0 ? `${ready.join(" and ")} ${ready.length === 1 ? "has" : "have"} an order ready. Nothing has filled yet.` : "No rule has an order this minute. It checks again every minute.";
       return { word: "Watching", tone: "info", line, symbol: l.pick.symbol };
     }
+    if (l.v2) {
+      const v = l.v2;
+      const live = l.rules.filter((r) => r.why === "ok").map((r) => r.rule);
+      const block = dayBlockWords(v.dayBlock);
+      const line = block
+        ? `No new entry: ${block}.`
+        : `${v.qualifying ?? "?"} name${v.qualifying === 1 ? "" : "s"} qualify at ${v.minute ?? "?"} New York, ${v.candidates.length} candidate${v.candidates.length === 1 ? "" : "s"}.${live.length > 0 ? ` ${live.join(" and ")} live on the top name.` : ""}`;
+      return { word: "Scanning", tone: "info", line, symbol: null };
+    }
     if (l.pick) return { word: "No pick today", tone: "neutral", line: `No name was picked: ${pickWhy(l.pick.why)}. It places no order today.`, symbol: null };
     return { word: "Armed", tone: "info", line: "Armed and waiting for the morning pick.", symbol: null };
   }
@@ -367,20 +429,23 @@ export function dayRail(l: Live | null, timeNy: (iso: string) => string): RailSt
   const rows = l?.timeline ?? [];
   const at = (r: Row | null) => (r ? timeNy(r.t) : undefined);
   const armed = first(rows, "armed", "refuse_to_arm");
+  const v2 = l?.v2 ?? null;
   const pick = first(rows, "gap_primary");
   const placed = first(rows, "entry_placed");
   const filled = first(rows, "entry_filled", "adopted_orphan");
   const managed = first(rows, "partial_filled", "stop_moved", "exit_signal");
   const closed = first(rows, "trade_closed");
   const done = first(rows, "session_end", "gap_day_done");
-  const noPick = l?.pick !== null && l?.pick !== undefined && l.pick.symbol === null;
+  const noPick = !v2 && l?.pick !== null && l?.pick !== undefined && l.pick.symbol === null;
+  // v2 (HYP-0076) scans every minute from 07:00: its second step is the scan, done once a minute has been scanned
+  const scanned: Row | null = v2 && v2.minute !== null ? (pick ?? armed) : null;
   const s = (key: string, label: string, row: Row | null, after: boolean, skip = false): RailStep =>
     row ? { key, label, state: "done", detail: at(row) } : skip ? { key, label, state: "failed", words: "None" } : { key, label, state: after ? "current" : "todo" };
   const ended = done !== null;
   return [
     s("armed", "Armed", armed, true),
-    s("pick", "Pick", pick, armed !== null, noPick),
-    s("order", "Order", placed, pick !== null && !ended, ended && !placed),
+    v2 ? s("scan", "Scan", scanned, armed !== null) : s("pick", "Pick", pick, armed !== null, noPick),
+    s("order", "Order", placed, (v2 ? scanned : pick) !== null && !ended, ended && !placed),
     s("filled", "Fill", filled, placed !== null && !ended, ended && placed !== null && !filled),
     s("managing", "Manage", managed, filled !== null && !closed),
     s("closed", "Close", closed, filled !== null && !ended),

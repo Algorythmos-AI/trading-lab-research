@@ -101,11 +101,12 @@ JOBS: dict[str, Job] = {j.name: j for j in (
     # Its runner module, journal and virtual account stay as an archive; nothing starts them. A unit still installed
     # for it exits 0 and runs nothing (wt.ops.jobs.RETIRED_JOBS) until `sudo wt-install-units` removes it.
     # Gap Hunter, the stock desk (DEC-0066): its own runner, account, key pair, journal, lock and lease. It arms up
-    # to 3 h 15 min before the open, scans from the open and ends at the close; its deadline is close + 45 min.
+    # to 3 h 15 min before the open and ends at the close; its deadline is close + 45 min. 06:50 New York: Gap
+    # Hunter v2 (HYP-0076, DEC-0086) scans and trades from 07:00; DEC-0068's rules wait in-process for the open.
     # Without APCA_S_KEY_ID / APCA_S_SECRET_KEY on the host the runner refuses to start (exit 1).
     Job("paper-s", "com.wt.paper-s", 22, 30, ("-c", "from wt.live.runner_s import run; run()"), "paper", "paper_s",
-        what="Sleeve S paper session (stock desk); scans from the open, flat by the close", et="Mon..Fri 08:30",
-        runtime_max_h=10),
+        what="Sleeve S paper session (stock desk); from 07:00 New York (v2), flat by the close", et="Mon..Fri 06:50",
+        runtime_max_h=11),
     # 05:40 Sydney is before the earliest possible close (06:00 AEST / 16:00 EDT). The runner waits in-process
     # until close + 20 min ET, so SIP data is older than the free plan's 15-minute delay.
     # On systemd it starts at 12:40 ET, before the earliest early close (13:00 + 20 min), and waits.
@@ -134,12 +135,12 @@ JOBS: dict[str, Job] = {j.name: j for j in (
         what="Publish the options paper account's open positions, read only: every 5 minutes in the US session, every 15 otherwise",
         runtime_max_h=0.2),
     # Gap Hunter's own document (DEC-0078, wt.ops.gap_live): its `gap_hunter` block on its own, every minute from
-    # 08:30 to 16:15 New York, and on the 15-minute rhythm at any hour so the cadence check holds. The job itself
+    # 06:50 to 16:15 New York (v2 trades from 07:00), and on the 15-minute rhythm at any hour so the cadence check holds. The job itself
     # sends on a minute only up to the day's close + 15 (13:15 on a half day). Second 30: clear of the publishers'
     # minute starts. Read only; sends nothing until the site says it takes the document.
     Job("gap-hunter-publish", "com.wt.gap-hunter-publish", 0, 0, ("-m", "wt.ops.gap_live"), "backtest",
         "gap_hunter_publish", deadline_min=2, trading=False, interval_s=900, preflight=False,
-        calendars=("Mon..Fri 08:30/1:30 America/New_York", "Mon..Fri 09..15:00/1:30 America/New_York",
+        calendars=("Mon..Fri 06:50/1:30 America/New_York", "Mon..Fri 07..15:00/1:30 America/New_York",
                    "Mon..Fri 16:00..15:30 America/New_York", "*:05/15:30 UTC"),
         what="Publish Gap Hunter's live state: every minute in the US session, every 15 otherwise",
         runtime_max_h=0.1),
@@ -204,6 +205,13 @@ JOBS: dict[str, Job] = {j.name: j for j in (
         weekday=6, deadline_min=10, trading=False, et="Fri 21:30", preflight=False,
         what="Read the economic release calendar (FRED, Fed, BLS, BEA) for the Calendar page and publish it",
         runtime_max_h=0.5),
+    # DEC-0085: the asset list and the EDGAR share counts, refreshed once a week (the stock universe and Gap Hunter
+    # v2's float read from them). Saturday 10:00 New York, no session running. The asset list refuses to replace
+    # itself with an empty answer; the share tables are rebuilt from SEC's quarterly frames. Market and SEC data only.
+    Job("universe-refresh", "com.wt.universe-refresh", 2, 0,
+        ("-c", "from wt.data.universe import main; main(['--assets-only']); from wt.data.edgar import build; build()"),
+        "backtest", "universe_refresh", weekday=0, deadline_min=60, trading=False, et="Sat 10:00", preflight=False,
+        what="Weekly refresh of the asset list and the EDGAR share counts (DEC-0085)", runtime_max_h=1.5),
     # The news archive (DEC-0003 amendment of 2026-11-26, DEC-0081): every weekday evening, the finished New York days
     # of Alpaca's fiscal.ai news that have no done marker (up to 30 back, so a weekend or a missed night is filled),
     # committed and pushed to the PRIVATE archive repository. 20:45 New York: well after the close, clear of the

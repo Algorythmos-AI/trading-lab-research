@@ -488,7 +488,7 @@ def stop_rule_view(rows: list[dict], now: dt.datetime) -> dict:
     rule = stop_rule.load("B")
     if rule is None:
         return {"present": False}
-    rs = stop_rule.rs_of(rows)
+    rs = stop_rule.rs_of(rows, rule)
     fired = stop_rule.evaluate(rule, rows, now.astimezone(ET).date())
     return {"present": True, "decision": rule.decision, "cum_r": round(sum(rs), 2),
             "cum_r_max_loss": rule.cum_r_max_loss, "trades": len(rs), "review_at_trades": rule.review_at_trades,

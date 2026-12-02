@@ -228,7 +228,7 @@ function SessionsPanel({ s }: { s: Snapshot | null }) {
     <Panel title="Session runs" icon={CalendarClock} means="Each run of Gap Hunter's session on the host, newest first. A session that runs has not necessarily traded. Times are New York, with Sydney beside them.">
       {runs.length === 0 ? (
         <Empty icon={Inbox} title="No session run in this snapshot">
-          The host starts the session at 08:30 New York on trading days. Its runs list here once it reports one.
+          The host starts the session at 06:50 New York on trading days. Its runs list here once it reports one.
         </Empty>
       ) : (
         <Table label="Gap Hunter session runs">

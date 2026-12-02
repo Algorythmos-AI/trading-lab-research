@@ -113,7 +113,8 @@ def _same(a: Order, b: Order) -> bool:
     def r(x: float | None) -> float | None:
         return None if x is None else round(float(x), 2)
     return (a.symbol == b.symbol and a.side == b.side and int(a.qty) == int(b.qty) and a.type == b.type
-            and r(a.limit_price) == r(b.limit_price) and r(a.stop_price) == r(b.stop_price))
+            and r(a.limit_price) == r(b.limit_price) and r(a.stop_price) == r(b.stop_price)
+            and bool(a.extended_hours) == bool(b.extended_hours))
 
 
 class OMS:
@@ -130,6 +131,20 @@ class OMS:
         # so (a test, a replay with no account) may send one unchecked; a forgotten guard refuses the entry instead.
         self.unguarded = unguarded
         self._gone: set[str] = set()        # ids get_order has reported cancelled or rejected: never resting again
+
+    def watches(self, p: TradePlan | None) -> bool:
+        """True when the runner, not a resting order, holds this plan's stop (wt.oms.watched): no stop is placed
+        for it, by the plan's own steps or by reconcile."""
+        return False
+
+    def _entry_order(self, p: TradePlan) -> Order:
+        return Order(p.entry_id, p.symbol, "buy", p.qty, "stop_limit", limit_price=p.limit, stop_price=p.trigger,
+                     tif="day")
+
+    def _sell_order(self, p: TradePlan, cid: str, qty: int, limit_price: float | None, market: bool) -> Order:
+        """An exit or part sale. A subclass may refuse to build one (GuardRejected): nothing is sent then."""
+        return Order(cid, p.symbol, "sell", qty, "market" if market else "limit",
+                     limit_price=None if market else limit_price, tif="day")
 
     # ---- plumbing -------------------------------------------------------------------------------
     def _persist(self, p: TradePlan) -> None:
@@ -263,10 +278,8 @@ class OMS:
         p.entry_id = self._next_id(p, "entry")
         p.state = "submitting"
         self._persist(p)
-        order = Order(p.entry_id, p.symbol, "buy", p.qty, "stop_limit", limit_price=p.limit, stop_price=p.trigger,
-                      tif="day")
         try:
-            self._submit(order, protective=False)
+            self._submit(self._entry_order(p), protective=False)
         except GuardRejected as e:
             p.state = "aborted"
             self._note(p, "entry_blocked", str(e))
@@ -442,10 +455,9 @@ class OMS:
         p.sell_ids.append(p.exit_id)
         p.state = "exiting"
         self._persist(p)
-        order = Order(p.exit_id, p.symbol, "sell", min(qty, p.filled_qty), "market" if market else "limit",
-                      limit_price=None if market else limit_price, tif="day")
         try:
-            self._submit(order, protective=True)
+            self._submit(self._sell_order(p, p.exit_id, min(qty, p.filled_qty), limit_price, market),
+                         protective=True)
         except (SubmitFailed, BrokerRejected, GuardRejected) as e:
             self._note(p, "exit_failed", reason, str(e))
             return self._reprotect(p)
@@ -541,7 +553,7 @@ class OMS:
                 resting -= o.qty - o.filled_qty
                 acts.append(f"cancelled excess sell {o.client_order_id} {sym} x{o.qty - o.filled_qty}")
             stop_qty = sum(o.qty - o.filled_qty for o in remaining if o.type in ("stop", "stop_limit"))
-            if q <= 0 or stop_qty >= q:
+            if q <= 0 or stop_qty >= q or (plan is not None and plan.symbol == sym and self.watches(plan)):
                 continue
             try:
                 if plan is not None and plan.symbol == sym and plan.active and plan.filled_qty:

@@ -5,8 +5,8 @@ built by the same function and cleaned by the same allow-list, on its own, so th
 doing within a minute. The site stores it as its own document (it has no partial merge of a snapshot) and the page
 reads whichever of the two is newer.
 
-When: the timer fires every minute from 08:30 to 16:15 New York on weekdays and every 15 minutes at any hour (the
-cadence check holds the job to its slowest rhythm). The job sends on a minute only from 08:30 to the day's close
+When: the timer fires every minute from 06:50 to 16:15 New York on weekdays and every 15 minutes at any hour (the
+cadence check holds the job to its slowest rhythm). The job sends on a minute only from 06:50 to the day's close
 plus 15 minutes, by the market calendar (a 13:00 half day ends at 13:15). Outside that it sends on the 15-minute
 rhythm only, so the page still knows the robot's state overnight. The day's session is read once a day and kept.
 
@@ -36,7 +36,7 @@ SCHEMA_ID = "stocksdelta/gap-hunter-live"
 SCHEMA_VERSION = 1
 SCHEMA_PATH = ROOT / "dashboard" / "src" / "lib" / "gap-hunter-live.schema.json"
 OUT = STATE_DIR / "gap_hunter_live"
-OPEN_FROM = dt.time(8, 30)            # New York: the minute rhythm starts here on a session day ...
+OPEN_FROM = dt.time(6, 50)            # New York: the minute rhythm starts here on a session day ...
 AFTER_CLOSE = dt.timedelta(minutes=15)   # ... and ends this long after the day's close
 SLOW_EVERY_MIN = 15                   # outside the window: the minutes the 15-minute timer fires on (:05, :20, ...)
 SLOW_AT = 5
@@ -87,7 +87,7 @@ def session_today(now: dt.datetime, cache: Path) -> tuple[dt.datetime, dt.dateti
 
 
 def due(now: dt.datetime, session: tuple[dt.datetime, dt.datetime] | None) -> bool:
-    """True on every minute from 08:30 New York to close + 15 on a session day, and on the 15-minute rhythm
+    """True on every minute from 06:50 New York to close + 15 on a session day, and on the 15-minute rhythm
     otherwise. A quiet journal is still sent each minute: the page's freshness reads the document's own as_of."""
     n = now.astimezone(ET)
     if session is not None:
@@ -206,6 +206,13 @@ def run(now: dt.datetime | None = None, dry_run: bool = False, env: Mapping[str,
     except Exception as e:  # noqa: BLE001 — a fault here must never reach the job runner as a traceback
         rc, said = 2, f"fault ({e.__class__.__name__})"
     print(f"gap hunter live: {said}", file=sys.stderr if rc else sys.stdout)
+    if not dry_run:
+        try:                                          # the outside watch too: every minute in this job's window, so a
+            from wt.ops.gap_watch import run as watch  # v2 position with no runner pages within about two minutes
+            if fired := watch():
+                print(f"gap hunter watch: {', '.join(fired)}")
+        except Exception as e:  # noqa: BLE001 — the watch must never fail this job
+            print(f"gap hunter watch: could not run ({e.__class__.__name__})")
     return rc
 
 

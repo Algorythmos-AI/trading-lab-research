@@ -21,6 +21,11 @@ Fill rules (prices before slippage; `slip` is per share, against the order):
 An order is eligible from the bar in progress when it was placed. A buy fills at most `volume_frac` of the bar's
 volume; the rest keeps working.
 
+Extended hours, as the broker has them: outside a session's regular hours only an order marked `extended_hours` (a
+limit order) can fill; any other order waits for the open. A request for extended hours on another order type is
+refused when it is placed (SimBroker). Pre-market snapshots: before the open the daily bar is still the previous
+session's, and the last trade and the quote are the newest pre-market ones.
+
 Marketable orders do not wait for a bar when the tape has a quote no older than `quote_fill_age_s`: a market sell,
 or a sell limit at or under the bid, fills at once at the bid (less slippage for a market order); a market buy, or a
 buy limit at or over the ask, fills at the ask. That is what a broker does with them, and a runner that waits ten
@@ -61,9 +66,11 @@ class Tape:
     bars: dict[str, pd.DataFrame]
     quotes: dict[str, pd.DataFrame] = field(default_factory=dict)
     daily: dict[str, pd.DataFrame] = field(default_factory=dict)
+    news: list[dict[str, Any]] = field(default_factory=list)     # {"created_at", "symbols", "headline"}
+    trades: dict[str, pd.DataFrame] = field(default_factory=dict)   # optional: columns t (UTC), p; the last trade
 
     def __post_init__(self) -> None:
-        for book in (self.bars, self.quotes, self.daily):
+        for book in (self.bars, self.quotes, self.daily, self.trades):
             for sym, df in list(book.items()):
                 d = df.copy()
                 d["t"] = pd.to_datetime(d["t"], utc=True)
@@ -77,6 +84,16 @@ class Tape:
             return pd.DataFrame(columns=["t", "o", "h", "l", "c", "v"])
         s, n = _utc(start), _utc(now)
         return df[(df.t >= s) & (df.t + MINUTE <= n)].reset_index(drop=True)
+
+    def trade_at(self, symbol: str, now: Any) -> tuple[float, pd.Timestamp] | None:
+        """The last recorded trade at or before `now`, or None (a tape without trades has none)."""
+        df = self.trades.get(symbol)
+        if df is None or not len(df):
+            return None
+        seen = df[df.t <= _utc(now)]
+        if not len(seen):
+            return None
+        return float(seen.p.iloc[-1]), pd.Timestamp(seen.t.iloc[-1])
 
     def quote_at(self, symbol: str, now: Any) -> tuple[float, float, pd.Timestamp] | None:
         """The last recorded quote at or before `now`, or None (no recorded quote is no quote: never made up)."""
@@ -187,22 +204,57 @@ class ReplayREST:
         return (dt.datetime.combine(day, dt.time.fromisoformat(o), tzinfo=ET),
                 dt.datetime.combine(day, dt.time.fromisoformat(c), tzinfo=ET))
 
+    def _session_bar(self, sym: str, day: dt.date) -> dict[str, Any] | None:
+        """A whole past session's regular-hours daily bar, as the snapshot carries it."""
+        o, c = self._bounds(day)
+        df = self.tape.closed_bars(sym, o, c)
+        if not len(df):
+            return None
+        return {"t": _utc(dt.datetime.combine(day, dt.time(0), tzinfo=ET)).isoformat(), "o": float(df.o.iloc[0]),
+                "h": float(df.h.max()), "l": float(df.l.min()), "c": float(df.c.iloc[-1]), "v": float(df.v.sum())}
+
     def _snapshot(self, sym: str, now: dt.datetime) -> dict[str, Any] | None:
         """What the feed's snapshot would say at `now`, from bars whose minute has ended: today's session so far as
-        the daily bar, and the last closed bar's close as the last trade. Before the first closed bar of the day
-        there is no bar of today, and the symbol is left out (the real feed shows the previous day's bar then)."""
+        the daily bar, and the last closed bar's close as the last trade. Before the open the daily bar is still the
+        previous session's, and the last trade is the newest closed pre-market bar's (from 04:00); with no print
+        today the symbol is left out. `prevDailyBar` and `latestQuote` are added when the tape has them."""
         day = now.astimezone(ET).date()
         if day not in self.sessions:
             return None
         o, c = self._bounds(day)
+        prev = max((d for d in self.sessions if d < day), default=None)
+        q = self.tape.quote_at(sym, now)
+        quote = {"latestQuote": {"bp": q[0], "ap": q[1], "t": q[2].isoformat()}} if q is not None else {}
+        if now < o:
+            pm = self.tape.closed_bars(sym, dt.datetime.combine(day, dt.time(4, 0), tzinfo=ET), now)
+            pbar = self._session_bar(sym, prev) if prev is not None else None
+            if not len(pm) or pbar is None:
+                return None
+            last = pm.iloc[-1]
+            return {"dailyBar": pbar, "latestTrade": self._last_trade(sym, now, last), **quote}
         df = self.tape.closed_bars(sym, o, min(_utc(now), _utc(c)))
         if not len(df):
             return None
         last = df.iloc[-1]
+        pbar = self._session_bar(sym, prev) if prev is not None else None
         return {"dailyBar": {"t": _utc(dt.datetime.combine(day, dt.time(0), tzinfo=ET)).isoformat(),
                              "o": float(df.o.iloc[0]), "h": float(df.h.max()), "l": float(df.l.min()),
                              "c": float(last.c), "v": float(df.v.sum())},
-                "latestTrade": {"t": (pd.Timestamp(last.t) + MINUTE).isoformat(), "p": float(last.c)}}
+                "latestTrade": self._last_trade(sym, now, last),
+                **({"prevDailyBar": pbar} if pbar is not None else {}), **quote}
+
+    def _last_trade(self, sym: str, now: dt.datetime, last_bar: Any) -> dict[str, Any]:
+        """The tape's own last trade when it records trades; otherwise the last closed bar's close, at its end."""
+        tr = self.tape.trade_at(sym, now)
+        if tr is not None:
+            return {"t": tr[1].isoformat(), "p": tr[0]}
+        return {"t": (pd.Timestamp(last_bar.t) + MINUTE).isoformat(), "p": float(last_bar.c)}
+
+    def news(self, symbols: list[str], start: Any, end: Any) -> list[dict[str, Any]]:
+        """The tape's news items for these symbols created in [start, end], never past the clock."""
+        s, e = _utc(start), min(_utc(end), _utc(self.clock.now()))
+        want = set(symbols)
+        return [n for n in self.tape.news if s <= _utc(n["created_at"]) <= e and want & set(n.get("symbols", []))]
 
     def get(self, url: str, params: Mapping[str, Any]) -> dict[str, Any]:
         require_feed(url, params)
@@ -286,6 +338,16 @@ class BarFillBroker(SimBroker):
                            next_open=nxt_open or last_o + dt.timedelta(days=1),
                            next_close=nxt_close or last_c + dt.timedelta(days=1))
 
+    def _may_fill(self, o: Order, t: Any) -> bool:
+        """Outside a session's regular hours only an extended-hours order fills (the broker's rule)."""
+        if o.extended_hours:
+            return True
+        day = _utc(t).tz_convert(ET).date()
+        if day not in self.sessions:
+            return False
+        op, cl = self._bounds(day)
+        return _utc(op) <= _utc(t) < _utc(cl)
+
     # --- placing ------------------------------------------------------------------------------------------------
     def place(self, order: Order) -> Order:
         try:
@@ -301,11 +363,11 @@ class BarFillBroker(SimBroker):
         left = o.qty - o.filled_qty
         bar = self._entry_bar.get(o.symbol)
         if bar is not None and o.side == "sell" and o.type == "stop" and o.stop_price is not None \
-                and float(bar.l) <= o.stop_price:
+                and float(bar.l) <= o.stop_price and self._may_fill(o, bar.t):
             self._fill(o, pd.Timestamp(bar.t), o.stop_price - self.slip, left, "stop_on_entry_bar")
             return
         q = self.tape.quote_at(o.symbol, now)
-        if q is None or (now - q[2]).total_seconds() > self.quote_fill_age_s:
+        if q is None or (now - q[2]).total_seconds() > self.quote_fill_age_s or not self._may_fill(o, now):
             return
         bid, ask = q[0], q[1]
         held = self.pos[o.symbol].qty if o.symbol in self.pos else 0
@@ -345,7 +407,7 @@ class BarFillBroker(SimBroker):
         # sells before buys, stops before limits: the engine's pessimistic order on one bar
         rank = {("sell", "stop"): 0, ("sell", "stop_limit"): 0, ("sell", "market"): 1, ("sell", "limit"): 2}
         for o in sorted(live, key=lambda x: rank.get((x.side, x.type), 3)):
-            if o.status.terminal:
+            if o.status.terminal or not self._may_fill(o, t):
                 continue
             left = o.qty - o.filled_qty
             if o.side == "sell":
@@ -381,7 +443,7 @@ class BarFillBroker(SimBroker):
         if qty < 1:
             return
         price = round(price, 4)
-        self.fill(o.client_order_id, price, qty)
+        self.fill(o.client_order_id, price, qty, at=_utc(self._rc.now()).isoformat())
         self.fills.append(Fill(pd.Timestamp(t), o.client_order_id, o.symbol, o.side, qty, price, rule))
         if o.side == "buy" and bar is not None:
             self._entry_bar[o.symbol] = bar

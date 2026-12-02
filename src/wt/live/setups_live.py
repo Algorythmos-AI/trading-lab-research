@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -47,6 +47,7 @@ import pandas as pd
 from wt.backtest.engine import EntrySignal
 from wt.backtest.management import ema as _engine_ema
 from wt.core.clock import ET
+from wt.core.types import OrderStatus
 from wt.signals.bars import PM_OPEN, RTH_OPEN, bucket_complete_at, et_minutes, resample_clock
 from wt.signals.common import ema
 from wt.signals.musts import first_minute_volume_ok, nearest_above, reward_risk_ok, spread_ok
@@ -670,3 +671,458 @@ def gap_stage(symbol: str, attempt: int, order: GapOrder, bars: pd.DataFrame, da
     expires = dt.datetime.combine(day, dt.time(end // 60, end % 60), tzinfo=ET)
     return Staged(symbol, attempt, pd.Timestamp(bars.t.iloc[order.signal_i]), round(trigger, 2), round(limit, 2),
                   round(stop, 2), 0.0, expires, float(spread)), ""
+
+
+# ---- Gap Hunter v2 (DEC-0086 "The entries", "Exits", "Day limits", "Size"; HYP-0076) --------------------------------
+# The two entries and their vetoes, as functions of the candidate's closed one-minute bars from 04:00 and the last
+# trade read at the poll. A trigger is a trade at or over a price, so it is decided at a poll on the last trade, never
+# by an order resting at the broker (pre-market takes limit orders only). Codes m1 and m2; never a setup's name.
+#
+#   m1  first pullback: a leg of at least 3 bars making higher highs, or at least +10% off its swing low; then 1 to 3
+#       bars whose highs stay under the leg's high, on less average volume than the leg's bars. Trigger: the newest
+#       closed bar's high + $0.01. Stop: the pullback's low - $0.01.
+#   m2  level break and hold: the level is the next whole or half dollar above the newest close, or the day's high
+#       when that is nearer. At least 2 of the last 10 closed bars reached it without closing over it. Trigger: the
+#       level + $0.01, while the newest closed bar's volume is over the mean of the 20 bars before it. Stop: the level
+#       - max($0.05, half the 14-bar ATR).
+#
+# Readings this code takes where the record leaves a choice (listed in the pull request for the owner):
+#   * "the current bar's volume" is the newest closed bar's: the forming minute's volume is not read live.
+#   * a leg is the run of bars up to the newest bar before the pullback, each with a higher high than the one before;
+#     its "3 bars" are the bars that made a higher high; its swing low is the lowest low of the run and its start bar.
+#   * ATR(14) is the mean true range of the last 14 closed bars; the session VWAP uses each bar's (h + l + c) / 3.
+#   * the risk bounds and the size are measured from the ask at the decision (the price the limit buy pays), not the
+#     trigger: `mom_signal` checks them on the trigger, and the runner again on the ask (`mom_risk_ok`).
+MOM_TRIAL = "HYP-0076"
+MOM_CODES = ("m1", "m2")
+MOM_START_MIN = 7 * 60               # 07:00 New York: the scan and the entries begin
+MOM_LAST_MIN = 9 * 60 + 30           # 09:30: the last entry minute, or 10:00 while the day's realised P&L is above zero
+MOM_EXTENDED_LAST_MIN = 10 * 60
+MOM_FLAT_MIN = 10 * 60               # everything flat by 10:00
+MOM_OPEN_VETO_MIN = 9 * 60 + 30      # 09:30:00-09:30:59: no entry
+TICK_UP = 0.01
+LEG_MIN_BARS = 3
+LEG_MIN_GAIN = 0.10
+PULLBACK_BARS = (1, 3)
+LEVEL_TOUCHES = 2
+LEVEL_LOOKBACK = 10
+VOL_AVG_N = 20
+ATR_N = 14
+M2_STOP_MIN = 0.05
+RETRACE_MAX = 0.5
+TAIL_LOOKBACK = 3
+RED_VOL_LOOKBACK = 15
+EXTENSION_ATR = 2.0
+RISK_MIN = 0.03
+RISK_MAX_PCT = 0.05
+ENTRY_PAD = (0.10, 0.03)             # limit = ask + min($0.10, 3% of the price); exits: bid - the same
+ENTRY_LIFE_S = 60.0
+QUICK_FAIL_S = 180.0
+MOM_RISK_PCT = 1.0                   # % of book equity per trade (EXP-0051 risk_pct_per_trade)
+SIZE_PAD = 0.02                      # shares = risk / (stop distance + $0.02)
+MOM_ENTRIES_MAX = 4
+MOM_PER_NAME_MAX = 2
+GIVE_BACK_START_R = 1.0
+GIVE_BACK_KEEP = 0.5
+MACD = (12, 26, 9)
+
+
+def pad(price: float) -> float:
+    """The lesser of $0.10 and 3% of the price, on the cent grid (never 0)."""
+    return max(round(min(ENTRY_PAD[0], ENTRY_PAD[1] * price), 2), 0.01)
+
+
+def entry_limit(ask: float) -> float:
+    return round(ask + pad(ask), 2)
+
+
+def exit_limit(bid: float) -> float:
+    return max(round(bid - pad(bid), 2), 0.01)
+
+
+def half_dollar_above(price: float, strict: bool = True) -> float:
+    """The next whole or half dollar over `price` (strictly over, or at or over with strict=False)."""
+    k = math.floor(price * 2 + 1e-9) + 1 if strict else math.ceil(price * 2 - 1e-9)
+    return k / 2
+
+
+def _arr(bars: pd.DataFrame, col: str) -> np.ndarray:
+    return np.asarray(bars[col], dtype=float)
+
+
+def atr(bars: pd.DataFrame, n: int = ATR_N) -> float | None:
+    """Mean true range of the last n closed bars (None with fewer than n + 1 bars)."""
+    if len(bars) < n + 1:
+        return None
+    h, low, c = _arr(bars, "h"), _arr(bars, "l"), _arr(bars, "c")
+    tr = np.maximum(h[1:], c[:-1]) - np.minimum(low[1:], c[:-1])
+    return float(tr[-n:].mean())
+
+
+def session_vwap(bars: pd.DataFrame) -> float | None:
+    """VWAP of the session's bars from 04:00, on each bar's typical price. None with no volume."""
+    v = _arr(bars, "v")
+    if not len(bars) or v.sum() <= 0:
+        return None
+    tp = (_arr(bars, "h") + _arr(bars, "l") + _arr(bars, "c")) / 3
+    return float((tp * v).sum() / v.sum())
+
+
+def macd_hist(closes: np.ndarray) -> float | None:
+    """MACD(12,26,9) minus its signal line at the newest close; None before 26 + 9 closes."""
+    fast, slow, sig = MACD
+    if len(closes) < slow + sig:
+        return None
+    line = ema(closes, fast) - ema(closes, slow)
+    return float(line[-1] - ema(line, sig)[-1])
+
+
+def vol_above_avg(bars: pd.DataFrame, i: int, n: int = VOL_AVG_N) -> bool:
+    """Is bar i's volume over the mean of the n bars before it (of as many as there are; none: no)."""
+    v = _arr(bars, "v")
+    prior = v[max(0, i - n):i]
+    return bool(len(prior)) and float(v[i]) > float(prior.mean())
+
+
+def topping_tail(bars: pd.DataFrame, i: int) -> bool:
+    """Bar i: an upper wick at least twice the body and at least half the range, on volume over the 20-bar mean."""
+    o, h, low, c = (float(bars[k].iloc[i]) for k in ("o", "h", "l", "c"))
+    rng, body, wick = h - low, abs(c - o), h - max(o, c)
+    return rng > 0 and wick >= 2 * body - 1e-12 and wick >= rng / 2 - 1e-12 and vol_above_avg(bars, i)
+
+
+@dataclass(frozen=True)
+class MomSignal:
+    """One entry's state on a candidate at a poll: `why` is "ok" (it may enter now), or the reason it may not."""
+    code: str
+    why: str
+    trigger: float | None = None
+    stop: float | None = None
+    leg_high: float | None = None
+    leg_low: float | None = None
+
+    def row(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"why": self.why}
+        for k in ("trigger", "stop"):
+            v = getattr(self, k)
+            if v is not None:
+                out[k] = round(float(v), 4)
+        return out
+
+
+def m1_setup(bars: pd.DataFrame) -> MomSignal:
+    """The first-pullback pattern on the closed bars (no live price, no veto): trigger and stop, or why not."""
+    if len(bars) < 2:
+        return MomSignal("m1", "no_pattern")
+    h, low, v = _arr(bars, "h"), _arr(bars, "l"), _arr(bars, "v")
+    n = len(bars)
+    for k in range(PULLBACK_BARS[0], PULLBACK_BARS[1] + 1):        # the pullback: the newest k bars
+        e = n - 1 - k                                               # the leg's last bar
+        if e < 1:
+            break
+        if not np.all(h[e + 1:] < h[e] - 1e-12):
+            continue
+        s = e
+        while s > 0 and h[s] > h[s - 1] + 1e-12:
+            s -= 1
+        made = e - s                                                # bars that made a higher high
+        if made < 1:
+            continue                                                # the bar before the pullback must be the leg's
+        leg_low = float(low[s:e + 1].min())
+        leg_high = float(h[e])
+        if made < LEG_MIN_BARS and not (leg_low > 0 and leg_high >= leg_low * (1 + LEG_MIN_GAIN) - 1e-12):
+            continue
+        if float(v[e + 1:].mean()) >= float(v[s:e + 1].mean()):
+            return MomSignal("m1", "pullback_volume", leg_high=leg_high, leg_low=leg_low)
+        stop = round(float(low[e + 1:].min()) - TICK_UP, 2)
+        trig = round(float(h[-1]) + TICK_UP, 2)
+        return MomSignal("m1", "ok", trig, stop, leg_high, leg_low)
+    return MomSignal("m1", "no_pattern")
+
+
+def m2_setup(bars: pd.DataFrame) -> MomSignal:
+    """The level-break pattern on the closed bars (no live price, no veto)."""
+    if len(bars) < LEVEL_TOUCHES:
+        return MomSignal("m2", "no_pattern")
+    h, c = _arr(bars, "h"), _arr(bars, "c")
+    last = float(c[-1])
+    level = half_dollar_above(last)
+    hod = float(h.max())
+    if last < hod - 1e-12 and hod < level:
+        level = hod
+    w = slice(max(0, len(bars) - LEVEL_LOOKBACK), len(bars))
+    touched = int(np.sum((h[w] >= level - 1e-9) & (c[w] < level - 1e-9)))
+    if touched < LEVEL_TOUCHES:
+        return MomSignal("m2", "no_pattern")
+    if not vol_above_avg(bars, len(bars) - 1):
+        return MomSignal("m2", "bar_volume", round(level + TICK_UP, 2))
+    a = atr(bars) or 0.0
+    stop = round(level - max(M2_STOP_MIN, a / 2), 2)
+    return MomSignal("m2", "ok", round(level + TICK_UP, 2), stop)
+
+
+def mom_vetoes(bars: pd.DataFrame, price: float, now_min_s: tuple[int, int], sig: MomSignal) -> list[str]:
+    """Every DEC-0086 veto that holds now, for an entry `sig` whose pattern is in place (codes, record order).
+    `price`: the last trade. `now_min_s`: (minute of the New York day, second)."""
+    out: list[str] = []
+    hist = macd_hist(_arr(bars, "c"))
+    if hist is None:
+        out.append("macd_warmup")
+    elif hist <= 0:
+        out.append("macd")
+    vw = session_vwap(bars)
+    if vw is None or price < vw - 1e-9:
+        out.append("under_vwap")
+    if sig.code == "m1" and sig.leg_high is not None and sig.leg_low is not None and sig.stop is not None:
+        low = sig.stop + TICK_UP
+        if sig.leg_high - low > RETRACE_MAX * (sig.leg_high - sig.leg_low) + 1e-9:
+            out.append("retrace")
+    n = len(bars)
+    if any(topping_tail(bars, i) for i in range(max(0, n - TAIL_LOOKBACK), n)):
+        out.append("topping_tail")
+    if n:
+        v = _arr(bars, "v")
+        big = int(np.argmax(v))                                   # the first of equal highest volumes
+        if big >= n - RED_VOL_LOOKBACK and float(bars.c.iloc[big]) < float(bars.o.iloc[big]):
+            out.append("red_volume")
+    a = atr(bars)
+    e9 = float(ema(_arr(bars, "c"), EMA_N)[-1]) if n else None
+    if a is not None and e9 is not None and price > e9 + EXTENSION_ATR * a + 1e-9:
+        out.append("extended")
+    if now_min_s[0] == MOM_OPEN_VETO_MIN:
+        out.append("open_minute")
+    return out
+
+
+def mom_signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int]) -> MomSignal:
+    """One entry on one candidate at a poll: "ok" when its pattern holds, the last trade is at or over its trigger,
+    no veto holds and the risk per share is inside its bounds; otherwise the first reason it is not."""
+    sig = m1_setup(bars) if code == "m1" else m2_setup(bars)
+    if sig.why != "ok" or sig.trigger is None or sig.stop is None:
+        return sig
+    risk = sig.trigger - sig.stop
+    if risk < RISK_MIN - 1e-9 or risk > RISK_MAX_PCT * sig.trigger + 1e-9:
+        return replace(sig, why="risk_bounds")
+    if price is None:
+        return replace(sig, why="no_price")
+    veto = mom_vetoes(bars, price, now_min_s, sig)
+    if veto:
+        return replace(sig, why=f"veto_{veto[0]}")
+    if price < sig.trigger - 1e-9:
+        return replace(sig, why="waiting")
+    return sig
+
+
+def mom_risk_ok(entry: float, stop: float) -> bool:
+    """The risk per share from the price the entry pays: at least $0.03 and at most 5% of it."""
+    risk = entry - stop
+    return RISK_MIN - 1e-9 <= risk <= RISK_MAX_PCT * entry + 1e-9
+
+
+def mom_signals(bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int]) -> dict[str, MomSignal]:
+    return {c: mom_signal(c, bars, price, now_min_s) for c in MOM_CODES}
+
+
+def mom_choose(sigs: dict[str, MomSignal]) -> MomSignal | None:
+    """The entry to take when both fire: the lower trigger (the nearer one), m1 on a tie."""
+    ok = [s for s in sigs.values() if s.why == "ok"]
+    return min(ok, key=lambda s: (s.trigger or 0.0, s.code)) if ok else None
+
+
+# ---- v2 exits ------------------------------------------------------------------------------------------------------------
+@dataclass
+class MomExit:
+    """What the v2 exit remembers. `stop` is the stop the runner watches (none rests at the broker); `ref` the price a
+    new high must beat (the highest trade known at the fill); `peak` the highest trade seen since."""
+    entry: float
+    stop0: float
+    qty0: int
+    fill_at: str                      # ISO time of the fill
+    ref: float
+    stop: float = 0.0
+    peak: float = 0.0
+    new_high: bool = False
+    half_done: bool = False
+    last_bar: str = ""
+
+    def __post_init__(self) -> None:
+        self.stop = self.stop or self.stop0
+        self.peak = self.peak or self.ref
+
+    @property
+    def risk(self) -> float:
+        return self.entry - self.stop0
+
+    @property
+    def t1(self) -> float:
+        """The next whole or half dollar at least 1R over the entry, or entry + 2R if none is nearer."""
+        lvl = half_dollar_above(self.entry + self.risk, strict=False)
+        two = self.entry + 2 * self.risk
+        return round(min(lvl, two), 4)
+
+    @property
+    def half_qty(self) -> int:
+        return self.qty0 if self.qty0 < 2 else self.qty0 // 2
+
+
+def mom_exit_step(s: MomExit, now: pd.Timestamp, now_min: int, bid: float | None, last: float | None,
+                  bars: pd.DataFrame) -> tuple[str, str] | None:
+    """The first exit that applies now, as ("all" | "half", reason), or None. Advances `s` (peak, new high, the
+    newest bar applied). `bars`: the closed one-minute bars; `last`: the last trade; `bid`: the current bid."""
+    # only bars that start after the fill's minute: the fill minute's own high may be a trade before the fill
+    after = bars[pd.to_datetime(bars.t, utc=True) > pd.Timestamp(s.fill_at).floor("min")] if len(bars) else bars
+    seen = [float(x) for x in after.h] if len(after) else []
+    if last is not None:
+        seen.append(float(last))
+    if seen:
+        s.peak = max(s.peak, max(seen))
+    if s.peak > s.ref + 1e-9:
+        s.new_high = True
+    if now_min >= MOM_FLAT_MIN:
+        return "all", "time_1000"
+    if bid is not None and bid <= s.stop + 1e-9:
+        return "all", "stop" if not s.half_done else "stop_breakeven"
+    if not s.new_high and (now - pd.Timestamp(s.fill_at)).total_seconds() >= QUICK_FAIL_S:
+        return "all", "quick_fail"
+    if not s.half_done:
+        if bid is not None and bid >= s.t1 - 1e-9:
+            return ("all" if s.qty0 < 2 else "half"), "first_target"
+        return None
+    # the rest: on a trade under the prior bar's low, a close under EMA9, or a topping tail
+    if len(bars) >= 2:
+        newest = str(bars.t.iloc[-1])
+        if newest != s.last_bar and pd.Timestamp(bars.t.iloc[-1]) >= pd.Timestamp(s.fill_at).floor("min"):
+            s.last_bar = newest
+            if float(bars.l.iloc[-1]) < float(bars.l.iloc[-2]) - 1e-9:
+                return "all", "under_prior_low"
+            if float(bars.c.iloc[-1]) < float(ema(_arr(bars, "c"), EMA_N)[-1]) - 1e-9:
+                return "all", "close_under_ema9"
+            if topping_tail(bars, len(bars) - 1):
+                return "all", "topping_tail"
+        if last is not None and last < float(bars.l.iloc[-1]) - 1e-9:
+            return "all", "under_prior_low"
+    return None
+
+
+def mom_on_half(s: MomExit, newest_bar: Any = None) -> None:
+    """The first target sold: the stop goes to the entry. `newest_bar`: the start of the newest closed bar at the
+    sale. The rest's bar rules start after it: a bar that closed before the half sold is not read for them."""
+    s.half_done = True
+    s.stop = max(s.stop, s.entry)
+    if newest_bar is not None:
+        s.last_bar = str(newest_bar)
+
+
+# ---- v2 day limits and size ----------------------------------------------------------------------------------------------
+@dataclass
+class MomDay:
+    """The day's v2 limits, rebuilt from the journal on a restart. `budget`: the full-size risk in US$ (1R)."""
+    budget: float
+    entries: int = 0
+    per_name: dict[str, int] = field(default_factory=dict)
+    lost_in: set[str] = field(default_factory=set)
+    last_lost: bool = False
+    realised: float = 0.0             # US$
+    peak: float = 0.0                 # US$, the highest realised P&L once it has reached +1R
+
+    def on_entry(self, sym: str) -> None:
+        self.entries += 1
+        self.per_name[sym] = self.per_name.get(sym, 0) + 1
+
+    def on_close(self, sym: str, pnl: float) -> None:
+        self.realised += pnl
+        self.last_lost = pnl < 0
+        if pnl < 0:
+            self.lost_in.add(sym)
+        if self.realised >= GIVE_BACK_START_R * self.budget - 1e-9:
+            self.peak = max(self.peak, self.realised)
+
+    def day_block(self, now_min: int) -> str | None:
+        """Why no new entry may be taken in any name now, or None."""
+        if now_min < MOM_START_MIN:
+            return "before_window"
+        if now_min >= MOM_EXTENDED_LAST_MIN:
+            return "window_closed"
+        if now_min >= MOM_LAST_MIN and not self.realised > 1e-9:
+            return "after_0930_not_green"
+        if self.entries >= MOM_ENTRIES_MAX:
+            return "entries_max"
+        if self.peak > 0 and self.realised <= GIVE_BACK_KEEP * self.peak + 1e-9:
+            return "give_back"
+        return None
+
+    def name_block(self, sym: str) -> str | None:
+        if sym in self.lost_in:
+            return "lost_in_name"
+        if self.per_name.get(sym, 0) >= MOM_PER_NAME_MAX:
+            return "name_max"
+        return None
+
+    def size_factor(self, candidate_size: float) -> float:
+        """Half on the day's first trade, after a losing trade, or for an unknown float; never less than half (the
+        halvings are one state, not a product: reading of the record's "at half size")."""
+        half = self.entries == 0 or self.last_lost or candidate_size < 1.0
+        return 0.5 if half else 1.0
+
+
+def mom_shares(equity: float, factor: float, trigger: float, stop: float, limit: float, settled_cash: float,
+               max_qty: int, max_notional: float) -> int:
+    """1.0% of equity (times the halving) / (stop distance + $0.02), capped by settled cash and the hard caps."""
+    risk = equity * MOM_RISK_PCT / 100 * factor
+    dist = trigger - stop + SIZE_PAD
+    if dist <= 0 or limit <= 0:
+        return 0
+    n = int(risk // dist)
+    return max(0, min(n, int(settled_cash // limit), int(max_notional // limit), int(max_qty)))
+
+
+# ---- v2 execution choices the record leaves open (DEC-0086 dated note of 2026-12-02) ---------------------------------
+# None of these changes a rule, a threshold or a score of DEC-0086. They decide what the record does not say: what
+# the desk does when an order does not fill, when the account's day-trade count binds, and when a price is stale.
+PDT_EQUITY = 25_000.0              # under this the broker's pattern-day-trader rule binds
+PDT_DAYTRADES = 3                  # day trades in 5 sessions after which a 4th would be refused
+LAST_AGE_PRE_S = 30.0              # the newest trade may be this old at an entry decision before 09:30 ...
+LAST_AGE_RTH_S = 10.0              # ... and this old from 09:30
+EXIT_MARKET_AFTER = 2              # from 09:30: missed limit tries before a market sell
+EXIT_PAD_STEPS = 3                 # before 09:30: the pad widens 1x, 2x, then 3x on each missed try
+EXIT_PAGE_AFTER = 3                # before 09:30: missed tries before the owner is paged
+
+
+def pdt_block(equity: float | None, daytrade_count: int | None) -> bool:
+    """Would a new entry risk the broker refusing a 4th day trade in 5 sessions (and so a later exit)? Only when
+    both readings are known: equity under US$25,000 and at least 3 day trades counted."""
+    return equity is not None and daytrade_count is not None and equity < PDT_EQUITY and daytrade_count >= PDT_DAYTRADES
+
+
+def last_too_old(age_s: float | None, now_min: int) -> bool:
+    """Is the last trade too old to decide an entry on (unknown age is too old)?"""
+    limit = LAST_AGE_PRE_S if now_min < MOM_OPEN_VETO_MIN else LAST_AGE_RTH_S
+    return age_s is None or age_s > limit
+
+
+def exit_try(misses: int, now_min: int, reason: str) -> tuple[str, int]:
+    """How the next exit order is sent after `misses` missed tries: ("market", 0) or ("limit", pad multiple).
+    From 09:30 a market sell after two missed limits, and from 10:00 at once, whatever reason was decided (a quick
+    fail decided at 09:59 is not tried again as a limit at 10:00); before 09:30 the pad widens."""
+    after_open = now_min >= MOM_OPEN_VETO_MIN
+    if after_open and (now_min >= MOM_FLAT_MIN or reason == "time_1000" or misses >= EXIT_MARKET_AFTER):
+        return "market", 0
+    return "limit", 1 if after_open else min(misses + 1, EXIT_PAD_STEPS)
+
+
+def exit_reached(order: Any) -> bool:
+    """Did an exit try reach the broker (an order it knows, not one it rejected)? A try the guard refused before it
+    was sent, e.g. with no fresh bid, is not a miss: it neither widens the pad nor counts toward the page."""
+    return order is not None and getattr(order, "status", None) != OrderStatus.REJECTED
+
+
+def exit_limit_k(bid: float, k: int) -> float:
+    """The bid less k times the pad, on the cent grid (never under a cent)."""
+    return max(round(bid - k * pad(bid), 2), 0.01)
+
+
+def slippage(fill: float, ref: float, risk: float, side: str) -> tuple[float, float | None]:
+    """(cents a share, R) a fill gave up against the quote it was decided on: a buy against the ask, a sell against
+    the bid. Positive is worse than the quote."""
+    c = (fill - ref) if side == "buy" else (ref - fill)
+    return round(c * 100, 2), (round(c / risk, 4) if risk > 0 else None)

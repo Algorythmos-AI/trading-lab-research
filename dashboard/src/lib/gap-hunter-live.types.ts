@@ -113,5 +113,20 @@ export interface GapHunterLive {
       live?: boolean | null;
       done?: string | null;
     } | null;
+    v2?: {
+      minute?: string | null;
+      qualifying?: number | null;
+      /**
+       * @maxItems 2000
+       */
+      candidates?:
+        | ({
+            rank?: number | null;
+            size?: number | null;
+          } | null)[]
+        | null;
+      entries?: number | null;
+      day_block?: string | null;
+    } | null;
   };
 }

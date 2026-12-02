@@ -1,7 +1,7 @@
 # DEC-0086: Gap Hunter v2, the pre-market momentum rule
 
-- **Status: PROPOSED on 2026-12-02.** The owner accepts it by merging the pull request that changes this line to
-  ACCEPTED, with the owner readings set as he chooses.
+- **Status: ACCEPTED on 2026-12-02.** The owner accepted it by merging the pull request that changed this line
+  from PROPOSED (2026-12-02) with the owner readings as revised in "Owner readings: checked against the evidence". His words in chat: "Those 5 written are good", then "merge all of them".
 - **What it settles:** how Gap Hunter finds its name, when it may enter, its two entries, its exits and its day limits.
 - **What it changes:**
   - It replaces DEC-0068's selection and entries, and DEC-0076's rotation, as the rule Gap Hunter trades.
@@ -223,3 +223,22 @@ Two further changes came out of the same check:
 - **Not seen:** any result of this rule on any data. No backtest of it has been run.
 
 ## Dated notes
+
+### 2026-12-02: execution choices the record left open, applied before the switch date
+
+The owner approved these in chat on 2026-12-02 after an audit of the code (#783). They decide what this record does
+not say. They change no rule, threshold or score above, and they apply from the first session the v2 code runs, before
+DEC-0085's switch date. No result of this rule was seen.
+
+- **Day-trade guard.** The account's equity, day-trade count and pattern-day-trader flag are read at most once a
+  minute. With equity under US$25,000 and 3 or more day trades counted, no new entry is taken (`pdt_guard`): the
+  broker could refuse a 4th day trade in 5 sessions, a closing sale included. An exit is never held back by it.
+- **Exits that do not fill.** Before 09:30 each missed limit sale widens the pad below the bid (1x, 2x, then 3x the
+  lesser of $0.10 and 3%), and the owner is paged after the third miss. From 09:30, two missed limits are followed by a
+  market sale; at 10:00 an open position is sold at the market at once. Each step is journaled.
+- **A position with no runner.** A v2 position held while no runner process is alive pages "v2 position unprotected"
+  (priority 5), from the outside watch, every minute in the live-document job's window.
+- **A stale last trade.** No entry is decided on a last trade older than 30 s before 09:30, or 10 s from 09:30.
+- **Journal fields for EXP-0059.** Whether the settled cash capped the size; the half sale's fill price and quantity;
+  the broker's fill times on the entry and every exit; the slippage of each leg in cents and in R, the entry against the
+  ask it was decided on and each sale against its decision bid.

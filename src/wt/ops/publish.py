@@ -219,7 +219,10 @@ ALLOW: dict[str, Any] = {
                    "safety": {"x_latched": [S],
                               "stop_rule": {"decision": S, "trades": I, "sum_r": N, "max_loss_r": N,
                                             "review_at": I, "stop_date": S}},
-                   "rotation": {"names": I, "changes": I, "live": B, "done": S}},
+                   "rotation": {"names": I, "changes": I, "live": B, "done": S},
+                   # Gap Hunter v2 (HYP-0076, DEC-0086): the newest minute scan, as counts and codes (no symbol)
+                   "v2": {"minute": S, "qualifying": I, "candidates": [{"rank": I, "size": N}], "entries": I,
+                          "day_block": S}},
 }
 REQUIRED = ("schema", "schema_version", "run_id", "as_of")
 _KEY = re.compile(r"^[\w.:+\- /|]{1,64}$")
@@ -510,8 +513,8 @@ def gap_hunter_view(journal: Path | None = None, state_dir: Path | None = None,
     kill file and latch, its armed sessions, its booked trades, its open positions and the newest morning's
     selection. Never a symbol, a setup or a headline (the page's GapHunterBlock, dashboard/src/lib/gap-hunter.ts)."""
     from wt.live import runner_s
-    from wt.live.setups_live import GAP_TRIALS
     from wt.risk.virtual_account import VirtualAccount
+    GAP_TRIALS = _gap_trials()
 
     rows = _read_jsonl(journal or runner_s.JOURNAL)
     folder = state_dir or runner_s.DIR
@@ -534,7 +537,7 @@ def gap_hunter_view(journal: Path | None = None, state_dir: Path | None = None,
             continue
     pick = next((r for r in reversed(rows) if r.get("event") == "gap_primary"), None)
     return {
-        "enabled": bool(set(GAP_TRIALS) & runner_s.switched_on(risk_yaml)),   # HYP-0071 or HYP-0072
+        "enabled": bool(set(GAP_TRIALS) & runner_s.switched_on(risk_yaml)),   # HYP-0071, HYP-0072 or HYP-0076
         "kill": (folder / "KILL").exists(),
         "latched": latched,
         "sessions": len(days), "last_session": days[-1] if days else None,
@@ -548,11 +551,18 @@ def gap_hunter_view(journal: Path | None = None, state_dir: Path | None = None,
     }
 
 
+def _gap_trials() -> tuple[str, ...]:
+    """Gap Hunter's trials: DEC-0068's two and v2 (HYP-0076, DEC-0086)."""
+    from wt.live.setups_live import GAP_TRIALS, MOM_TRIAL
+    return (*GAP_TRIALS, MOM_TRIAL)
+
+
 # DEC-0078: the journal events the page's timeline shows, and the plan states that hold or wait on shares
 GAP_TIMELINE = ("armed", "refuse_to_arm", "gap_primary", "entry_placed", "entry_not_placed", "entry_cancelled",
                 "entry_filled", "partial_filled", "exit_signal", "stop_moved", "stop_move_failed", "trade_closed",
                 "signal_blocked", "data_timeout", "loop_error", "protect_failed", "unprotected", "execution_stop",
-                "adopted_orphan", "gap_day_done", "kill_state", "END_OF_DAY_NOT_FLAT", "session_end")
+                "adopted_orphan", "gap_day_done", "kill_state", "END_OF_DAY_NOT_FLAT", "session_end",
+                "mom_day_block", "watch_blind")
 GAP_LIVE_STATES = ("entry_working", "in_position", "exiting")
 _CODE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 
@@ -572,8 +582,8 @@ def gap_hunter_live(rows: list[dict[str, Any]], folder: Path, session: str | Non
     rule's state this minute, the session's timeline (a closed set of events, codes only, never a row's free
     text), closed trades with their DEC-0074 haircut R, the safety state and the rotation shadow's counts. PRIVATE
     data behind the owner's login: symbols and prices, never a setup name or a headline."""
-    from wt.live.setups_live import GAP_TRIALS
     from wt.risk import cost_haircut, stop_rule
+    GAP_TRIALS = _gap_trials()
 
     start = next((i for i, r in enumerate(rows)
                   if r.get("event") == "armed" and r.get("trial") in GAP_TRIALS and str(r.get("day")) == session),
@@ -592,6 +602,26 @@ def gap_hunter_live(rows: list[dict[str, Any]], folder: Path, session: str | Non
             if _code(code) and isinstance(v, dict):
                 rules.append({"rule": code, "why": _code(v.get("why")), "trigger": _num(v.get("trigger")),
                               "stop": _num(v.get("stop"))})
+    # v2 (HYP-0076): the newest minute scan; its rank-1 candidate's m1 and m2 are the rules this minute
+    scan_row = next((r for r in reversed(today) if r.get("event") == "mom_scan"), None)
+    v2 = None
+    if scan_row is not None:
+        cands = [c for c in scan_row.get("candidates") or [] if isinstance(c, dict)]
+        top = next((c for c in cands if c.get("rank") == min(x.get("rank") or 99 for x in cands)), None)
+        if top is not None and not rules:
+            for code in ("m1", "m2"):
+                v = top.get(code)
+                if isinstance(v, dict):
+                    rules.append({"rule": code, "why": _code(v.get("why")), "trigger": _num(v.get("trigger")),
+                                  "stop": _num(v.get("stop"))})
+        block = next((r for r in reversed(today) if r.get("event") == "mom_day_block"), None)
+        v2 = {"minute": scan_row.get("minute") if isinstance(scan_row.get("minute"), str) else None,
+              "qualifying": scan_row.get("qualifying") if isinstance(scan_row.get("qualifying"), int) else None,
+              "candidates": [{"rank": c.get("rank") if isinstance(c.get("rank"), int) else None,
+                              "size": _num(c.get("size"))} for c in cands][:3],
+              "entries": sum(1 for r in today if r.get("event") == "entry_filled"
+                             and r.get("code") in ("m1", "m2")),
+              "day_block": _code(block.get("why")) if block else None}
     timeline = []
     for r in today:
         e = r.get("event")
@@ -639,7 +669,7 @@ def gap_hunter_live(rows: list[dict[str, Any]], folder: Path, session: str | Non
         rule = stop_rule.load("S")
     except Exception:  # noqa: BLE001
         pass
-    counted = stop_rule.rs_of(rows)
+    counted = stop_rule.rs_of(rows, rule)          # the rule's own scope (DEC-0066 note of 2026-12-02)
     xs = sorted({str(r.get("code")) for r in rows if r.get("event") == "execution_stop" and r.get("new_latch")
                  and isinstance(r.get("code"), str) and re.fullmatch(r"X[1-9]", str(r.get("code")))}) \
         if latched else []
@@ -668,6 +698,7 @@ def gap_hunter_live(rows: list[dict[str, Any]], folder: Path, session: str | Non
                        "stop_date": rule.stop_date.isoformat()}},
         "rotation": {"names": rot_names, "changes": rot_changes, "live": rot_live,
                      "done": _code(shadow.get("done")) if isinstance(shadow, dict) else None},
+        "v2": v2,
     }
 
 
