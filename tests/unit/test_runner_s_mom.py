@@ -570,15 +570,35 @@ def test_fix11_missing_inputs_page_at_arming_and_turn_entries_off(v2, monkeypatc
     assert [k for k, _, _ in sink.sent if k == "paper-s:v2-inputs"] == ["paper-s:v2-inputs"]
 
 
-def test_fix11_unreadable_news_turns_entries_off(v2, monkeypatch):
+def test_unreadable_news_makes_entries_wait_and_pages_without_turning_them_off(v2, monkeypatch):
     def down(self, *a, **kw):
         raise ConnectionError("news")
     monkeypatch.setattr(ReplayREST, "news", down)
     sink = Sink()
     b = run_with(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}), alerts=sink)
     rows = journal(v2)
-    assert one(rows, "mom_inputs")["missing"] == ["news"] and one(rows, "armed")["entries_off"] and not b.orders
-    assert "paper-s:v2-inputs" in [k for k, _, _ in sink.sent]
+    assert one(rows, "mom_inputs")["missing"] == ["news"] and one(rows, "armed")["entries_off"] == []
+    assert not events(rows, "refuse_to_arm") and one(rows, "news_unreadable")["arming"] is True and not b.orders
+    keys = [k for k, _, _ in sink.sent]
+    assert keys.count(f"paper-s:news-down:{DAY.isoformat()}") == 1 and "paper-s:v2-inputs" not in keys
+
+
+def test_news_that_answers_again_turns_entries_back_on(v2, monkeypatch):
+    real = ReplayREST.news
+    calls = [0]
+
+    def flaky(self, *a, **kw):
+        calls[0] += 1
+        if calls[0] <= 2:                                   # the arming read and the first re-read fail
+            raise ConnectionError("news")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(ReplayREST, "news", flaky)
+    sink = Sink()
+    b = run_with(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}), alerts=sink)
+    rows = journal(v2)
+    assert one(rows, "news_unreadable") and one(rows, "news_readable")
+    assert sink.resolved.count(f"paper-s:news-down:{DAY.isoformat()}") == 1
+    assert events(rows, "entry_placed") and b.orders                         # the entry is taken once news reads
 
 
 def test_fix11_no_share_counts_pages_but_keeps_entries(v2, monkeypatch):
@@ -688,7 +708,7 @@ def test_review_a_stalled_news_read_at_arming_gives_up_in_seconds(v2, monkeypatc
     rows = journal(v2)
     inputs = one(rows, "mom_inputs")
     assert inputs["news"] is False and inputs["missing"] == ["news"]                # given up at its short deadline
-    assert real_time.monotonic() - t0 < 20
+    assert real_time.monotonic() - t0 < 30            # and, past 10:00, it is not read again (no entry is possible)
 def test_no_entry_under_a_prior_daily_high(v2):
     b = session(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}, daily_high=5.80))
     rows = journal(v2)

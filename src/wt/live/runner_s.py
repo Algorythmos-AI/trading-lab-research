@@ -1508,6 +1508,37 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
     from wt.scanner import momentum as mom_rules
     mscan: scan_s.MomScanner | None = None
     mom_missing: list[str] = []
+    # Unreadable news is a passing blocker, not a refusal: every name would fail its buyout rule as unknown, so entries
+    # wait (`news_unreadable`) while it fails, and the poll reads it again once a minute (NEWS_PROBE_S deadline,
+    # after the exits) until a good read turns them back on.
+    news_down: list[bool] = [False]
+    news_at: list[dt.datetime | None] = [None]
+    news_syms: list[str] = []
+
+    def news_probe(now: dt.datetime, syms: list[str] | None = None, arming: bool = False) -> bool:
+        if syms is not None:
+            news_syms[:] = syms
+        if not news_syms or not prior_sessions:
+            return True
+        news_at[0] = now
+        try:
+            with_deadline(rest.news, news_syms, to_utc_iso(et(prior_sessions[-1], "16:00")), to_utc_iso(now),
+                          deadline_s=NEWS_PROBE_S)
+        except Exception as e:  # noqa: BLE001 — unread news fails every name's buyout rule as unknown
+            if not news_down[0]:
+                news_down[0] = True
+                log("news_unreadable", day=day, error=e.__class__.__name__, arming=arming,
+                    action="entries wait; read again each minute")
+                pager.fire(f"paper-s:news-down:{day.isoformat()}", "Gap Hunter v2: news unreadable, entries wait",
+                           "The news source could not be read, so every name would fail its buyout rule. New "
+                           "entries wait and the news is read again each minute; exits are managed as usual.", 4)
+            return False
+        if news_down[0]:
+            news_down[0] = False
+            log("news_readable", day=day, action="entries on again")
+            pager.resolve(f"paper-s:news-down:{day.isoformat()}", "Gap Hunter v2: news readable again",
+                          "The news source answered again; entries are back on.")
+        return True
     if mom:
         uni: list[str] = []
         shares_asof: Callable[[str, dt.date, Any], float | None] | None = None
@@ -1525,16 +1556,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 mom_missing.append("float_table")
         news_ok: bool | None = None
         if uni and prior_sessions:
-            try:
-                # short: a restart with a v2 position in play must reach its watched stop quickly
-                with_deadline(rest.news, uni[:1], to_utc_iso(et(prior_sessions[-1], "16:00")), to_utc_iso(clock()),
-                              deadline_s=NEWS_PROBE_S)
-                news_ok = True
-            except Exception as e:  # noqa: BLE001 — unread news fails every name's buyout rule as unknown
-                news_ok = False
+            news_ok = news_probe(clock(), uni[:1], arming=True)
+            if not news_ok:
                 mom_missing.append("news")
-                refuse(f"the news source is unreadable at arming ({e.__class__.__name__}): every name would fail "
-                       "the buyout rule as unknown")
         log("mom_inputs", day=day, universe=len(uni), float_table=shares_asof is not None, news=news_ok,
             prior_sessions=len(prior_sessions), missing=mom_missing)
         if uni and not prior_sessions:
@@ -1542,12 +1566,13 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         elif uni:
             mscan = scan_s.MomScanner(rest, day, prior_sessions, uni, clock, shares_asof=shares_asof, cik_of=cik_of,
                                       foreign=mom_foreign())
-        if mom_missing and role != "shadow":
+        lacking = [x for x in mom_missing if x != "news"]       # unreadable news has its own page, resolved on recovery
+        if lacking and role != "shadow":
             pager.once_per_day("paper-s:v2-inputs", "Gap Hunter v2 armed with an input missing",
-                               "Missing at arming: " + ", ".join(page.word(m, MOM_INPUTS) for m in mom_missing)
-                               + ". Without the universe or the news no entry is taken; without the share counts "
-                               "entries go on under the unknown-float rule. Exits are managed either way. The "
-                               "session's journal (mom_inputs, refuse_to_arm) says which.", 4)
+                               "Missing at arming: " + ", ".join(page.word(x, MOM_INPUTS) for x in lacking)
+                               + ". Without the universe no entry is taken; without the share counts entries go on "
+                               "under the unknown-float rule. Exits are managed either way. The session's journal "
+                               "(mom_inputs, refuse_to_arm) says which.", 4)
 
     kill_on = killed()
     log("armed", day=day, trial=trial, entries_off=off, kill=kill_on, flatten=flatten_dt, symbols=len(symbols),
@@ -1650,6 +1675,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
 
     def gates(now: dt.datetime) -> list[str]:
         out = [f"entries_off:{r}" for r in off]
+        if news_down[0]:
+            out.append("news_unreadable")
         if kill_on:
             out.append("kill_file")
         if va.latched:
@@ -2915,6 +2942,10 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                     log("scan_failed", error=e.__class__.__name__)
             # ---- entries ----
             if mom:
+                local = pd.Timestamp(now).tz_convert(ET)
+                if (news_down[0] and local.hour * 60 + local.minute < sl.MOM_FLAT_MIN
+                        and (news_at[0] is None or (now - news_at[0]).total_seconds() >= 60)):
+                    news_probe(now)        # after the exits, while an entry is still possible: NEWS_PROBE_S once a minute
                 mom_entries(now)
             elif gap:
                 if watch:

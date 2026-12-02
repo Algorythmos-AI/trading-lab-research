@@ -312,7 +312,9 @@ site(f"{RS}::_session.book::mom_key(kind, p) | 'Gap Hunter\'s exit is done'", {}
 site(f"{RS}::_session.mom_scan_bad::f'paper-s:scan-failed:{{day.isoformat()}}' | 'Gap Hunter v2\'s scan keeps failing'",
      {"scan_bad": [T]})
 site(f"{RS}::_session.mom_scan_collect::f'paper-s:scan-failed:{{day.isoformat()}}' | 'Gap Hunter v2\'s scan: ok'", {})
-site(f"{RS}::_session::'paper-s:v2-inputs' | 'Gap Hunter v2 armed with an input missing'", {"mom_missing": [T, T], "m": T})
+site(f"{RS}::_session::'paper-s:v2-inputs' | 'Gap Hunter v2 armed with an input missing'", {"lacking": [T, T], "x": T})
+site(f"{RS}::_session.news_probe::f'paper-s:news-down:{{day.isoformat()}}' | 'Gap Hunter v2: news unreadable, entries wait'", {})
+site(f"{RS}::_session.news_probe::f'paper-s:news-down:{{day.isoformat()}}' | 'Gap Hunter v2: news readable again'", {})
 site(f"{RS}::_session::'paper-s:entries-off' | 'Gap Hunter armed with new entries off'", {"off": [T, T]})
 site(f"{RS}::_session::'paper-s:loop-error' | 'Gap Hunter\'s poll keeps failing'", {"loop_errs": [T]})
 site("src/wt/ops/gap_watch.py::run::f'{f.key}:{day}' | f.title", lambda *_: drive_gap_watch())
