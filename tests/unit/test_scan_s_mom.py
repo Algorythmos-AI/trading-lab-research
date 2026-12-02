@@ -158,6 +158,25 @@ def test_fix7_the_sec_read_sits_inside_the_callers_deadline(monkeypatch):
     monkeypatch.setattr(requests, "get", get)
     with call_deadline(time.monotonic() + 2.0):
         ss.sec_get(1)
-    with call_deadline(time.monotonic() + 0.1):
-        assert ss.sec_get(1) is None                         # no time left: not even tried
-    assert len(seen) == 1 and seen[0][1] <= 2.0
+    with call_deadline(time.monotonic() + 0.9):
+        assert ss.sec_get(1) is None                         # under a second left: not even tried
+    assert len(seen) == 1 and sum(seen[0]) <= 2.0            # connect and read together fit the time left
+
+
+def test_a_bar_read_that_answers_late_never_drops_a_newer_closed_bar():
+    """Review: the scan's thread and the held name's poll both refresh the bar cache. A read made for an earlier
+    `now` that lands after a later one must not cut the later one's closed bars, and the merge is serialised."""
+    day = DAY
+    t = [pd.Timestamp(ts(day, h)) for h in ("07:00", "07:01", "07:02")]
+
+    class Rest:
+        def bars(self, symbols, tf, start, end, feed=None, adjustment="raw"):
+            e = pd.Timestamp(end)
+            keep = [x for x in t if x + pd.Timedelta(minutes=1) <= e]
+            return pd.DataFrame({"symbol": "A", "t": keep, "o": 1.0, "h": 1.0, "l": 1.0, "c": 1.0, "v": 1.0})
+    sc = ss.MomScanner(Rest(), day, [PREV], ["A"], lambda: None)
+    sc.refresh_bars(["A"], pd.Timestamp(ts(day, "07:03:10")).to_pydatetime())       # the poll: three closed bars
+    sc.bars["A"] = sc.bars["A"].iloc[:1]                                               # the scan read began earlier ...
+    sc.refresh_bars(["A"], pd.Timestamp(ts(day, "07:03:10")).to_pydatetime())
+    sc.refresh_bars(["A"], pd.Timestamp(ts(day, "07:02:10")).to_pydatetime())       # ... and answers last
+    assert list(sc.bars["A"].t) == t and hasattr(sc, "bars_lock")

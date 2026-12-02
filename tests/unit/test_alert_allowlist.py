@@ -303,7 +303,8 @@ site(f"{RS}::_session.on_entry::'paper-s:position' | 'Gap Hunter is in a trade'"
 # Gap Hunter v2 (HYP-0076): its entry's clock check and its watched position's quote outage, as the others word them
 site(f"{RS}::_session.mom_place::'paper-s:clock-skew' | 'Sleeve S clock check: ok'", {})
 site(f"{RS}::_session.mom_place::'paper-s:clock-skew' | 'Sleeve S skipped an entry: clock check failed'", {"skew": N})
-site(f"{RS}::_session.mom_manage::'paper-s:data-timeout' | 'Gap Hunter has no quotes for an open position'", {})
+site(f"{RS}::_session.mom_manage::mom_key('data-timeout', p) | 'Gap Hunter has no quotes for an open position'", {})
+site(f"{RS}::_session.mom_stop_bid::mom_key('stop-unconfirmed', p) | 'Gap Hunter\'s bid is at its stop, unconfirmed'", {})
 site(f"{RS}::_session.mom_send_exit::mom_key('exit-missed', p) | 'Gap Hunter\'s exit is not filling'", {})
 site(f"{RS}::_session.mom_send_exit::mom_key('exit-halted', p) | 'Gap Hunter cannot sell: no fresh quote'", {})
 site(f"{RS}::_session.mom_send_exit::mom_key('exit-rejected', p) | 'Gap Hunter\'s exit is being refused'", {})

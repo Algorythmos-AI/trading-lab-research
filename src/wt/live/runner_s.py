@@ -200,11 +200,14 @@ MOM_WATCH_POLL_S = 2.0          # Gap Hunter v2: while it holds shares, its stop
 MOM_SCAN_SOFT_S = 38.0          # the minute scan ends itself here (checked between its reads) ...
 MOM_SCAN_DEADLINE_S = 45.0      # ... and none of its reads outlives this
 MOM_SCAN_HELD_WAIT_S = 1.5      # with a plan in play the poll waits at most this long for a scan; it finishes later
+MOM_SCAN_IDLE_WAIT_S = 5.0      # with nothing in play, at most this long: the kill file, held plans and bookings wait
 MOM_SCAN_PAGE_AFTER = 3         # minute scans in a row that failed or overran before the owner is paged
 MOM_INPUTS = ("universe", "float_table", "news")      # Gap Hunter v2's inputs read at arming (pages name these words)
 STOP_CONFIRM_TRADE_S = 10.0     # a bid at or under the stop counts when a trade at or under it is this recent ...
 STOP_CONFIRM_SPREAD_X = 3.0     # ... or when the spread is at most this many times the spread at the entry
+STOP_UNCONFIRMED_HONOUR_S = 20.0  # a bid at or under the stop this long without confirmation is honoured anyway
 EXIT_REJECT_PAGE_AFTER = 3      # exits the broker refused before the owner is paged
+NEWS_PROBE_S = 3.0              # Gap Hunter v2's one news read at arming gives up after this
 DATA_PER_MINUTE = 1000          # sleeve S's own market-data cap; the S pair's plan allows 10,000 (X-RateLimit-Limit)
 DATA_RESERVE = 100              # market-data calls a minute kept for the stop and exit reads (alpaca.priority_calls)
 STOP_MOVE_TRIES = 3             # a stop the broker will not take at one price is not asked for a fourth time
@@ -1228,7 +1231,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             if isinstance(p, MomPlan) and attributed and priced and trade_day == day:
                 mom_closes[p.trade_id] = (p.symbol, (px - entry) * p.filled_qty)    # corrects a close at the stop
                 mom_rebuild()
-                for kind in ("exit-missed", "exit-halted", "exit-rejected"):
+                for kind in ("exit-missed", "exit-halted", "exit-rejected", "stop-unconfirmed", "data-timeout"):
                     pager.resolve(mom_key(kind, p), "Gap Hunter's exit is done",
                                   "The trade whose exit was paged has closed. The session's journal (trade_closed) "
                                   "has it.")
@@ -1505,8 +1508,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         news_ok: bool | None = None
         if uni and prior_sessions:
             try:
+                # short: a restart with a v2 position in play must reach its watched stop quickly
                 with_deadline(rest.news, uni[:1], to_utc_iso(et(prior_sessions[-1], "16:00")), to_utc_iso(clock()),
-                              deadline_s=20.0)
+                              deadline_s=NEWS_PROBE_S)
                 news_ok = True
             except Exception as e:  # noqa: BLE001 — unread news fails every name's buyout rule as unknown
                 news_ok = False
@@ -2239,7 +2243,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
     mom_said: set[str] = set()                                # blocked signals already journaled, with their blockers
     mom_tally: dict[str, int] = {}                            # minutes by scan outcome, for session_end
     mom_blind: dict[str, dt.datetime] = {}                    # since when a watched position has had no fresh bid
-    mom_unconfirmed: set[str] = set()                         # plans whose bid sits at the stop without confirmation
+    mom_unconfirmed: dict[str, dt.datetime] = {}              # since when a plan's bid sits at its stop unconfirmed
+    mom_cancel_said: set[str] = set()                         # plans whose unconfirmed entry cancel is journaled
     mom_paged: set[str] = set()                               # one-off pages already sent this session
     mom_bars_at: dict[str, pd.Timestamp] = {}                 # the minute each held name's bars were last read
     mom_n = max((p.attempt for p in today if p.origin == "entry"), default=0)
@@ -2368,7 +2373,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
 
         def wait_s() -> float:
             left = float(scan_job["end"]) - time.monotonic() + 2.0 if scan_job else 0.0
-            return left if wait else min(left, MOM_SCAN_HELD_WAIT_S)
+            return min(left, MOM_SCAN_IDLE_WAIT_S if wait else MOM_SCAN_HELD_WAIT_S)
         if scan_job:
             mom_scan_collect(wait_s())
         minute, now_min, _ = mom_now(now)
@@ -2537,24 +2542,48 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         """The bid the stop is decided on. A bid at or under the stop counts only when confirmed: a trade at or under
         the stop in the last STOP_CONFIRM_TRADE_S, or a spread no wider than STOP_CONFIRM_SPREAD_X times the spread
         at the entry. A stub bid far under the last trade (4.50 x 6.02 on a $6 name) is not a stop: it is journaled
-        (`stop_unconfirmed`, once a spell) and read again at the next poll."""
-        if bid is None or bid > stop + 1e-9:
-            mom_unconfirmed.discard(p.trade_id)
+        (`stop_unconfirmed`, once a spell; paged the first time for the plan) and read again at the next poll. A
+        last trade at or under the stop confirms at any age, and a bid that stays at or under the stop for
+        STOP_UNCONFIRMED_HONOUR_S is honoured anyway: a quiet wide quote never holds the stop off."""
+        if bid is None:
+            return None                                       # blind: the spell of an unconfirmed stop goes on
+        if bid > stop + 1e-9:
+            mom_unconfirmed.pop(p.trade_id, None)
             return bid
         trade_age = (pd.Timestamp(now) - tr.trade_t).total_seconds() if tr.trade_t is not None else None
-        by_trade = tr.last is not None and tr.last <= stop + 1e-9 and trade_age is not None \
-            and trade_age <= STOP_CONFIRM_TRADE_S
+        # the last trade is the current price at any age: one at or under the stop confirms it
+        by_trade = tr.last is not None and tr.last <= stop + 1e-9
         spread0 = max(float(p.spread or 0.0), 0.01)
         by_spread = tr.ask is not None and tr.ask - bid <= STOP_CONFIRM_SPREAD_X * spread0 + 1e-9
         if by_trade or by_spread:
-            mom_unconfirmed.discard(p.trade_id)
+            mom_unconfirmed.pop(p.trade_id, None)
             return bid
-        if p.trade_id not in mom_unconfirmed:
-            mom_unconfirmed.add(p.trade_id)
+        since = mom_unconfirmed.setdefault(p.trade_id, now)
+        if since == now:
             log("stop_unconfirmed", trade_id=p.trade_id, symbol=p.symbol, code=p.code, stop=stop, bid=bid,
                 ask=tr.ask, last=tr.last, last_age_s=None if trade_age is None else round(trade_age, 1),
                 spread0=spread0)
+            if mom_key("stop-unconfirmed", p) not in mom_paged:
+                mom_paged.add(mom_key("stop-unconfirmed", p))
+                pager.fire(mom_key("stop-unconfirmed", p), "Gap Hunter's bid is at its stop, unconfirmed",
+                           "The bid is at or under a watched stop but neither the last trade nor the spread confirms "
+                           "it. The stop is honoured if it holds for 20 seconds. The session's journal "
+                           "(stop_unconfirmed) names the trade.", 4)
+        if (now - since).total_seconds() >= STOP_UNCONFIRMED_HONOUR_S:
+            log("stop_honoured_unconfirmed", trade_id=p.trade_id, symbol=p.symbol, code=p.code, stop=stop, bid=bid,
+                ask=tr.ask, last=tr.last, held_s=round((now - since).total_seconds(), 1))
+            mom_unconfirmed.pop(p.trade_id, None)
+            return bid
         return None
+
+    def mom_cancelled(p: MomPlan, why: str) -> None:
+        """Journal an entry cancel; one whose cancel is not confirmed yet (asked again each poll) once a plan."""
+        if p.state == "entry_working":
+            if p.trade_id in mom_cancel_said:
+                return
+            mom_cancel_said.add(p.trade_id)
+        log("entry_cancelled", trade_id=p.trade_id, symbol=p.symbol, why=why, filled=p.filled_qty,
+            state=p.state, code=p.code)
 
     def mom_manage(p: MomPlan, now: dt.datetime, fast: bool = False) -> None:
         """The v2 plan in play: an unfilled entry ends after 60 s; shares, whole or part of the entry, are exited by
@@ -2570,8 +2599,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 why = "latched"
             if why is not None:
                 oms.cancel_entry_remainder(p)
-                log("entry_cancelled", trade_id=p.trade_id, symbol=p.symbol, why=why, filled=p.filled_qty,
-                    state=p.state, code=p.code)
+                mom_cancelled(p, why)
                 if p.state == "aborted":
                     bump(why)
         if p.state not in ACTIVE_POSITION and not (p.state == "entry_working" and p.filled_qty > 0):
@@ -2592,10 +2620,11 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             since = mom_blind.setdefault(p.trade_id, now)
             if since == now:
                 log("watch_blind", trade_id=p.trade_id, symbol=p.symbol)
-            if (now - since).total_seconds() >= QUOTE_OUTAGE_PAGE_S:
-                pager.once_per_day("paper-s:data-timeout", "Gap Hunter has no quotes for an open position",
-                                   "Its stop is watched on the bid and the bid has been unreadable for 2 minutes. "
-                                   "The session's journal (watch_blind) names the trade.", 4)
+            if (now - since).total_seconds() >= QUOTE_OUTAGE_PAGE_S and mom_key("data-timeout", p) not in mom_paged:
+                mom_paged.add(mom_key("data-timeout", p))
+                pager.fire(mom_key("data-timeout", p), "Gap Hunter has no quotes for an open position",
+                           "Its stop is watched on the bid and the bid has been unreadable for 2 minutes. "
+                           "The session's journal (watch_blind) names the trade.", 4)
         else:
             mom_blind.pop(p.trade_id, None)
         last = tr.last
@@ -2610,8 +2639,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             if why is None:
                 return
             oms.cancel_entry_remainder(p)
-            log("entry_cancelled", trade_id=p.trade_id, symbol=p.symbol, why=why, filled=p.filled_qty,
-                state=p.state, code=p.code)
+            mom_cancelled(p, why)
             if p.state not in ACTIVE_POSITION:
                 return                                        # the cancel is not confirmed: asked again next poll
         b = mscan.bars.get(p.symbol) if mscan is not None else None

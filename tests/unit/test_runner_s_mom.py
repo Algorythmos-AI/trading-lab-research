@@ -443,8 +443,9 @@ def test_fix5_the_stop_is_decided_within_two_seconds_of_the_bid(v2):
 
 def test_fix6_a_stub_bid_under_the_stop_is_not_a_stop(v2):
     tape = tape_of({"ABC": m1_day([(5.72, 5.80, 5.70, 5.78, 50_000), (5.78, 5.90, 5.77, 5.88, 50_000)])})
-    stub = [(at(7, 46, 30) + pd.Timedelta(seconds=5 * k).to_pytimedelta(), 4.50, 5.75) for k in range(5)]
-    reshape(tape, "ABC", at(7, 46, 30), at(7, 46, 55), quotes=stub, trades=False)
+    # a stub bid for 15 s: shorter than the 20 s after which an unconfirmed stop is honoured anyway
+    stub = [(at(7, 46, 30) + pd.Timedelta(seconds=5 * k).to_pytimedelta(), 4.50, 5.75) for k in range(3)]
+    reshape(tape, "ABC", at(7, 46, 30), at(7, 46, 45), quotes=stub, trades=False)
     b = run_with(tape)
     rows = journal(v2)
     assert one(rows, "entry_filled")
@@ -593,3 +594,85 @@ def test_fix12_a_minute_without_a_print_is_not_a_halt_when_the_name_trades(v2):
     placed = one(rows, "entry_placed")
     assert "07:47:00" in placed["signal_t"]
     assert not any("stale_bar" in r["blockers"] for r in events(rows, "signal_blocked"))
+
+
+# ---- review of PR #793 ------------------------------------------------------------------------------------------------
+QUIET = [(5.72, 5.73, 5.70, 5.72, 20_000)] * 6                        # after the fill: above the 5.62 stop
+
+
+def quiet_wide(tape, last_px):
+    """From 07:46:30 a single trade at `last_px`, then from 07:46:45 to 07:49 a wide quote 5.55 x 5.75 (spread ten
+    times the entry's) and no trade: the last trade goes stale while the bid sits under the 5.62 stop."""
+    reshape(tape, "ABC", at(7, 46, 30), at(7, 49),
+            quotes=[(at(7, 46, 30), 5.66, 5.68)] + [(at(7, 46, 45) + pd.Timedelta(seconds=5 * k).to_pytimedelta(),
+                                                    5.55, 5.75) for k in range(27)])
+    tr = tape.trades["ABC"]
+    tape.trades["ABC"] = pd.concat([tr, pd.DataFrame({"t": [pd.Timestamp(at(7, 46, 30)).tz_convert("UTC")],
+                                                      "p": [last_px]})]).sort_values("t").reset_index(drop=True)
+
+
+def test_review_fix1_an_old_last_trade_at_the_stop_confirms_it(v2):
+    tape = tape_of({"ABC": m1_day(QUIET)})
+    quiet_wide(tape, 5.60)                                              # traded at 5.60, under the stop, then quiet
+    b = run_with(tape)
+    rows = journal(v2)
+    sig = next(r for r in events(rows, "exit_signal"))
+    assert sig["reason"] == "stop"
+    sell = next(o for o in b.orders.values() if o.side == "sell")
+    assert b.placed_at[sell.client_order_id] < pd.Timestamp(at(7, 46, 50))
+    assert not events(rows, "stop_unconfirmed")
+
+
+def test_review_fix1_a_bid_unconfirmed_for_twenty_seconds_is_honoured_and_paged(v2):
+    tape = tape_of({"ABC": m1_day(QUIET)})
+    quiet_wide(tape, 5.66)                                              # the last trade stays over the stop
+    sink = Sink()
+    b = run_with(tape, alerts=sink)
+    rows = journal(v2)
+    assert one(rows, "stop_unconfirmed")
+    honoured = one(rows, "stop_honoured_unconfirmed")
+    assert honoured["held_s"] >= runner_s.STOP_UNCONFIRMED_HONOUR_S
+    assert next(r for r in events(rows, "exit_signal"))["reason"] == "stop"
+    sell = next(o for o in b.orders.values() if o.side == "sell")
+    assert b.placed_at[sell.client_order_id] < pd.Timestamp(at(7, 47, 15))
+    key = f"paper-s:stop-unconfirmed:1:{DAY}"
+    assert [k for k, _, _ in sink.sent if "stop-unconfirmed" in k] == [key] and key in sink.resolved
+
+
+def test_review_fix3_a_slow_scan_never_holds_the_poll_with_nothing_in_play(v2, monkeypatch):
+    import time as real_time
+
+    from wt.live import scan_s
+    clock = ReplayClock(at(6, 55))
+    orig, seen = scan_s.MomScanner.minute, {}
+
+    def slow_once(self, now, end=None):
+        if not seen:
+            seen["t0"] = clock.t
+            real_time.sleep(6.5)                                        # a scan slower than the poll may wait
+            seen["t1"] = clock.t
+        return orig(self, now, end)
+    monkeypatch.setattr(scan_s.MomScanner, "minute", slow_once)
+    run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}), clock=clock)
+    rows = journal(v2)
+    assert (seen["t1"] - seen["t0"]).total_seconds() >= 10              # the poll went on while it ran
+    assert events(rows, "mom_scan")[0]["minute"] == "07:00"             # and its row was still taken
+
+
+def test_review_a_stalled_news_read_at_arming_gives_up_in_seconds(v2, monkeypatch):
+    """Review: a restart with a v2 position in play must not wait 20 s on the news read before its watched stop."""
+    import time as real_time
+    took = {}
+
+    def stalled(self, *a, **kw):
+        t0 = real_time.monotonic()
+        real_time.sleep(6.0)
+        took["s"] = real_time.monotonic() - t0
+        return []
+    monkeypatch.setattr(ReplayREST, "news", stalled)
+    t0 = real_time.monotonic()
+    run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}), start=(9, 59))
+    rows = journal(v2)
+    inputs = one(rows, "mom_inputs")
+    assert inputs["news"] is False and inputs["missing"] == ["news"]                # given up at its short deadline
+    assert real_time.monotonic() - t0 < 20

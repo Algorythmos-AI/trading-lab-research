@@ -333,11 +333,15 @@ def sec_get(cik: int) -> Any:
 
     from wt.data.alpaca import time_left
     left = time_left()
-    if left is not None and left <= 0.5:
-        return None
-    cap = 8.0 if left is None else max(min(8.0, left - 0.25), 0.25)
+    if left is not None and left < 1.0:
+        return None                                   # too little time left to be worth a try
+    if left is None:
+        connect, read = 3.05, 8.0
+    else:                                             # requests times each phase apart: the two sum to the time left
+        connect = min(3.05, left / 3)
+        read = min(8.0, left - connect)
     try:
-        r = requests.get(f"{SEC_SUBMISSIONS}CIK{int(cik):010d}.json", headers=SEC_UA, timeout=(min(3.05, cap), cap))
+        r = requests.get(f"{SEC_SUBMISSIONS}CIK{int(cik):010d}.json", headers=SEC_UA, timeout=(connect, read))
     except requests.RequestException:
         return None
     return r.json() if r.status_code == 200 else None
@@ -375,6 +379,7 @@ class MomScanner:
     bars: dict[str, pd.DataFrame] = field(default_factory=dict)
     scans: int = 0
     lock: Any = field(default_factory=threading.Lock)
+    bars_lock: Any = field(default_factory=threading.Lock)     # the bar cache: refreshed from two threads
     sec_cache: dict[int, Any] = field(default_factory=dict)     # CIK -> submissions JSON, read once a session
     dropped: list[str] = field(default_factory=list)            # names the last scan's deadline cut short
     end: float | None = None                                    # the running scan's own deadline (time.monotonic)
@@ -464,13 +469,18 @@ class MomScanner:
                 got = got.assign(symbol=group[0])
             for s in group:
                 g = got[got.symbol == s][["t", "o", "h", "l", "c", "v"]] if len(got) else got
-                old = self.bars.get(s)
-                df = pd.concat([old, g], ignore_index=True) if old is not None and len(old) else g
-                if len(df):
-                    df = df.assign(t=pd.to_datetime(df.t, utc=True)).drop_duplicates("t", keep="last") \
-                        .sort_values("t")
-                    df = df[df.t + pd.Timedelta(minutes=1) <= cut].reset_index(drop=True)
-                self.bars[s] = df
+                if len(g):                             # this read's closed bars only: its own `now` cuts only them
+                    g = g.assign(t=pd.to_datetime(g.t, utc=True))
+                    g = g[g.t + pd.Timedelta(minutes=1) <= cut]
+                # The scan's thread and the held name's poll both refresh: the cache is merged by bar time under a
+                # lock, so a read that answers later but saw less never drops a newer closed bar.
+                with self.bars_lock:
+                    old = self.bars.get(s)
+                    df = pd.concat([old, g], ignore_index=True) if old is not None and len(old) else g
+                    if len(df):
+                        df = df.assign(t=pd.to_datetime(df.t, utc=True)).drop_duplicates("t", keep="last") \
+                            .sort_values("t").reset_index(drop=True)
+                    self.bars[s] = df
 
     def _buyouts(self, syms: list[str], now: dt.datetime) -> dict[str, bool | None]:
         from wt.core.clock import et, to_utc_iso
