@@ -677,8 +677,9 @@ def test_a_session_whose_close_cannot_be_read_pages(env):
 def test_the_stop_rule_firing_pages_once_with_its_record(env):
     f = env / "live" / "smallcap_journal.jsonl"
     f.parent.mkdir(parents=True)
-    f.write_text(json.dumps({"event": "trade_closed", "day": str(PREV), "trade_id": "old", "R": -7.0,
-                             "origin": "entry"}) + "\n")
+    # the committed rule counts HYP-0076 from 2026-12-02 only (DEC-0066 note of that date), so the loss is one of those
+    f.write_text(json.dumps({"event": "trade_closed", "day": "2026-12-02", "trial": "HYP-0076", "trade_id": "old",
+                             "R": -7.0, "origin": "entry"}) + "\n")
     rec = Rec()
     b = session(tape_of({"ABC": day_rows(TO_TARGET)}), alerts=rec)
     j = journal(env)
@@ -1034,12 +1035,12 @@ def test_a_rule_that_is_not_switched_on_orders_nothing(env, monkeypatch):
     assert b.placed == []
 
 
-def test_the_committed_config_switches_on_the_rotation_only_and_an_unreadable_one_is_empty(tmp_path):
+def test_the_committed_config_switches_on_gap_hunter_v2_only_and_an_unreadable_one_is_empty(tmp_path):
     import importlib
     real = importlib.import_module("wt.live.runner_s")
     assert real.switched_on.__module__ == "wt.live.runner_s"
     from wt.core.config import CONFIG_DIR
-    assert runner_s.switched_on(CONFIG_DIR / "risk.yaml") == frozenset({"HYP-0072"})   # DEC-0076, 2026-11-25
+    assert runner_s.switched_on(CONFIG_DIR / "risk.yaml") == frozenset({"HYP-0076"})   # DEC-0066 note, 2026-12-02
     good = tmp_path / "risk.yaml"
     good.write_text("S:\n  switched_on: [HYP-0070, HYP-0099]\n")
     assert runner_s.switched_on(good) == frozenset({"HYP-0070", "HYP-0099"})

@@ -155,7 +155,8 @@ def test_the_safety_block_reads_the_stop_rule_and_only_latched_x_codes(tmp_path)
                           "detail": SECRET}]
     v = live(tmp_path, rows)
     sr = v["safety"]["stop_rule"]
-    assert sr["decision"] == "DEC-0066" and sr["trades"] == 1 and sr["max_loss_r"] == -6.0 and sr["review_at"] == 30
+    # the committed rule counts HYP-0076 from 2026-12-02 only, so this HYP-0072 day's trade is not one of its trades
+    assert sr["decision"] == "DEC-0066" and sr["trades"] == 0 and sr["max_loss_r"] == -6.0 and sr["review_at"] == 30
     assert v["safety"]["x_latched"] == []                              # the account is not latched: nothing shown
 
 
