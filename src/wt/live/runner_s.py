@@ -208,6 +208,7 @@ STOP_CONFIRM_SPREAD_X = 3.0     # ... or when the spread is at most this many ti
 STOP_UNCONFIRMED_HONOUR_S = 20.0  # a bid at or under the stop this long without confirmation is honoured anyway
 EXIT_REJECT_PAGE_AFTER = 3      # exits the broker refused before the owner is paged
 NEWS_PROBE_S = 3.0              # Gap Hunter v2's one news read at arming gives up after this
+MOM_HELD_BARS_S = 3.0           # the held name's minute bars, read before its stop: slow bars wait, the stop does not
 DATA_PER_MINUTE = 1000          # sleeve S's own market-data cap; the S pair's plan allows 10,000 (X-RateLimit-Limit)
 DATA_RESERVE = 100              # market-data calls a minute kept for the stop and exit reads (alpaca.priority_calls)
 STOP_MOVE_TRIES = 3             # a stop the broker will not take at one price is not asked for a fourth time
@@ -2662,7 +2663,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             return
         if not fast and mscan is not None and mom_bars_at.get(p.symbol) != minute:
             try:
-                with_deadline(mom_bars, p.symbol, now, deadline_s=20.0)
+                with_deadline(mom_bars, p.symbol, now, deadline_s=MOM_HELD_BARS_S)
                 mom_bars_at[p.symbol] = minute
             except Exception:  # noqa: BLE001 — older bars: the bar rules wait, the stop does not
                 pass
