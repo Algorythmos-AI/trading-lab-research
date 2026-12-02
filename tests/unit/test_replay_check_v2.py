@@ -196,6 +196,31 @@ def test_one_day_counts_qualified_top_three_and_trigger(rc: Any, tmp_path: Path,
     assert out["in"]["by_news_era"]["before"]["rows"] == 2
 
 
+def test_a_repeated_event_key_is_measured_once(rc: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two rows with the same (date, symbol, minute) but another source or tape code are one event (config.yaml)."""
+    import dataclasses
+    monkeypatch.setattr(rc, "SCAN_LAST_DEFAULT", 7 * 60 + 55)
+    rows = [r for r in rc.load_trades(trades_file(tmp_path)) if r.day == DAY]
+    rows.append(dataclasses.replace(rows[0], source="alert", tape="near_date"))
+    tally: Counter[str] = Counter()
+    sessions = {d: ("09:30", "16:00") for d in SESSIONS}
+    inp = rc.DayInputs(DAY, sessions, daily_frame(), rows, shares_asof=lambda s, d, f: 5e6, cik_of=None,
+                       float_table=True)
+    res = rc.run_day(FakeReal(), inp, rc.memo_sec(tally, fetch=lambda cik: None), tally)
+    assert len(res["rows"]) == 2 and res["repeated_rows"] == 1
+
+
+def test_the_summary_deletes_the_scratch_cache(rc: Any, tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    (out / "days").mkdir(parents=True)
+    (out / "days" / "2026-12-01.json").write_text(json.dumps({"rows": [], "notes": {}}))
+    (out / "daily_2026-01-01_2026-12-01.parquet").write_bytes(b"x")
+    (out / "excluded.json").write_text("{}")
+    rc.purge_cache(out)
+    assert not list(out.glob("daily_*.parquet")) and not list((out / "days").glob("*.json"))
+    assert not (out / "excluded.json").exists()
+
+
 def test_the_trigger_reads_the_minute_bar_as_the_live_price(rc: Any) -> None:
     b = today_bars()["AAA"]
     tape = rc.DayTape(bars={"AAA": b})

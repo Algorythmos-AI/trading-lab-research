@@ -310,9 +310,12 @@ def run_day(real: Any, inp: DayInputs, sec: Callable[[int], Any], tally: Counter
     prev = max(d for d in ordered if d < day)
     prior = [d for d in ordered if d < day]
     traded = {r.sym for r in inp.rows if r.sym}
-    evalrows = sorted({(r.sym, r.minute, r.source, r.tape) for r in inp.rows
-                       if window(r) in ("in", "late") and r.sym and r.minute is not None},
-                      key=lambda x: (x[1], x[0], x[2], x[3]))
+    # one measure per registered event key (date, symbol, minute); the first row's source and tape code are kept
+    first_of: dict[tuple[str, int], tuple[str, str]] = {}
+    for r in sorted((r for r in inp.rows if window(r) in ("in", "late") and r.sym and r.minute is not None),
+                    key=lambda r: (r.minute, r.sym, r.source, r.tape)):
+        first_of.setdefault((r.sym, int(r.minute)), (r.source, r.tape))  # type: ignore[arg-type]
+    evalrows = sorted(((s, m, src, tp) for (s, m), (src, tp) in first_of.items()), key=lambda x: (x[1], x[0]))
     dupes = sum(1 for r in inp.rows if window(r) in ("in", "late")) - len(evalrows)
 
     # the candidate set: rule a from daily bars, rule b from 04:00-10:00 hourly bars, plus the trader's names
@@ -537,6 +540,12 @@ def universe_daily(real: Any, first: dt.date, last: dt.date, out: Path, keep: se
     return d
 
 
+def purge_cache(out: Path) -> None:
+    """Delete the scratch cache: the per-day count files and the universe's daily bars (symbols and prices)."""
+    for f in list(out.glob("daily_*.parquet")) + list((out / "days").glob("*.json")) + [out / "excluded.json"]:
+        f.unlink(missing_ok=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -561,6 +570,7 @@ def main(argv: list[str] | None = None) -> int:
         text = json.dumps(res, indent=1, sort_keys=True)
         if args.results:
             args.results.write_text(text + "\n")
+            purge_cache(args.out)   # the registered cache contract: deleted once results.json is written
         print(text)
         return 0
 
