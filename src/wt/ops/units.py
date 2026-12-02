@@ -52,6 +52,7 @@ MEMORY: dict[str, tuple[str | None, str, str | None]] = {
     "lab-tape": ("768M", "1G", "0"),
     "lab-archive-check": (None, "512M", "0"),
     "options-select": (None, "768M", "0"),
+    "universe-refresh": (None, "1G", "0"),
 }
 
 
