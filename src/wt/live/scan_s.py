@@ -491,6 +491,10 @@ class MomScanner:
             sn = snaps[s]
             last = max(sn.last, 0.0)
             ctx = self.names.get(s)
+            rvol: float | None
+            fl: float | None
+            off: bool | None
+            bo: bool | None
             if s not in early or ctx is None or ctx.prev_close is None:
                 prev_close, rvol, fl, off, bo = sn.prev_close_raw, None, None, None, False
             else:
