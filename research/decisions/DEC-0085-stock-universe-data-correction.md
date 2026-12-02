@@ -1,7 +1,7 @@
 # DEC-0085: The stock universe admits ordinary and depositary shares; baselines and share counts on the session's split basis
 
-- **Status: PROPOSED on 2026-12-02.** The owner accepts it by merging the pull request that changes this line to
-  ACCEPTED.
+- **Status: ACCEPTED on 2026-12-02.** The owner accepted it by merging the pull request that changed this line
+  from PROPOSED (2026-12-02). His words in chat: "Those 5 written are good", then "merge all of them".
 - **What it settles:**
   - which listed names are stocks, for every job that builds a stock universe;
   - that names newly admitted get daily history;
