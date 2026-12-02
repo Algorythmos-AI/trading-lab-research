@@ -57,7 +57,8 @@ The table between the markers is generated from `JOBS`. If you change the schedu
   are journaled once as `gap_names`. A restart that finds the day's `gap_primary` but no `gap_names` chooses the names
   from the same 09:25 pool and journals them then.
 - **`paper-s` under Gap Hunter v2** (DEC-0086). The full poll runs every 10 s. While v2 shares are held, the runner
-  also decides the watched stop every 2 s between full polls, from one quote-and-trade read. The minute scan runs on
+  also decides the watched stop every 2 s between full polls, from one quote-and-trade read. Once a minute the held
+  name's bars are refreshed before that read; a slow read gives up after 3 s, so the stop waits at most 3 s for it. The minute scan runs on
   its own thread: it ends itself at 38 s, and none of its reads outlives 45 s. The poll waits at most 5 s for it (1.5 s
   with a plan in play) and takes the result at a later poll. Market data is capped at 1,000 calls a minute, and 100 of
   those are kept for stop and exit reads. The news read at arming gives up after 3 s. Pages: `paper-s:v2-inputs`
