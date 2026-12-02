@@ -205,7 +205,8 @@ MOM_INPUTS = ("universe", "float_table", "news")      # Gap Hunter v2's inputs r
 STOP_CONFIRM_TRADE_S = 10.0     # a bid at or under the stop counts when a trade at or under it is this recent ...
 STOP_CONFIRM_SPREAD_X = 3.0     # ... or when the spread is at most this many times the spread at the entry
 EXIT_REJECT_PAGE_AFTER = 3      # exits the broker refused before the owner is paged
-DATA_RESERVE = 40               # market-data calls a minute kept for the stop and exit reads (alpaca.priority_calls)
+DATA_PER_MINUTE = 1000          # sleeve S's own market-data cap; the S pair's plan allows 10,000 (X-RateLimit-Limit)
+DATA_RESERVE = 100              # market-data calls a minute kept for the stop and exit reads (alpaca.priority_calls)
 STOP_MOVE_TRIES = 3             # a stop the broker will not take at one price is not asked for a fourth time
 # the journal rows the execution stops read (wt.risk.execution_stops, DEC-0073)
 X_EVENTS = frozenset({"short_position", "END_OF_DAY_NOT_FLAT", "unprotected", "gap_primary", "gap_names",
@@ -825,7 +826,7 @@ def _start(day: dt.date | None, poll_s: float, broker: Any, rest: Any, now_fn: C
         from wt.brokers.alpaca_paper import AlpacaPaperBroker    # asserts the paper-only lock
         from wt.data.alpaca import AlpacaREST
         broker = _connect(lambda: AlpacaPaperBroker(key_id=e[KEY_ID], secret=e[KEY_SECRET]), sleep)
-        rest = AlpacaREST(per_minute=150, key_id=e[KEY_ID], secret=e[KEY_SECRET], reserve=DATA_RESERVE)
+        rest = AlpacaREST(per_minute=DATA_PER_MINUTE, key_id=e[KEY_ID], secret=e[KEY_SECRET], reserve=DATA_RESERVE)
         _session(day, poll_s, broker, rest, clock, sleep, pager)
 
 
