@@ -28,6 +28,9 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # The icons are inside the board's frozen render (test/guards-off.test.ts, DEC-0052): a new lucide-react redraws
+      # them and breaks that proof (#776, 1.64 -> 1.83). Move it only in a PR that re-proves the board on purpose.
+      - dependency-name: lucide-react
   - package-ecosystem: github-actions
     directory: /
     target-branch: integration
