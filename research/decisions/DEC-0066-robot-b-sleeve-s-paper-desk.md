@@ -307,3 +307,30 @@ The owner switched DEC-0076's rotation rule on in chat on 2026-11-25. `S.switche
 off and HYP-0070 stays paused. The book, its limits, the day stop and the stop rule (section 4) are this record's,
 unchanged, and keep counting sleeve S's journal across the switch. The conditions, the waived shadow wait and what the
 runner now does are in DEC-0076's note of the same date. It takes effect once released to `main` and deployed.
+
+### 2026-12-02: the stop rule counts only Gap Hunter v2's trades, from its switch-on date
+
+The owner decided on 2026-12-02, in chat ("Count v2 only"), that once HYP-0076 (Gap Hunter v2, DEC-0086) is switched
+on, the −6.0R line and the 30-trade review of section 4 count only HYP-0076's closed trades, journaled on or after its
+switch-on date. The trades of HYP-0070, HYP-0071 and HYP-0072 no longer count toward either. The numbers do not change:
+−6.0R, 30 trades and 2027-03-31 stay, and the date trigger is unchanged. No HYP-0076 result had been seen when the
+owner decided.
+
+Why:
+
+- Pooling lets the results of trials that are already closed latch a new trial before it has a sample of its own. A
+  stop is meant to judge the rule the desk is trading.
+- v2's stops are placed in a way that makes stop-outs of −1.3R to −2R plausible. Carrying earlier losses forward would
+  leave it only a few trades before the line, too few for EXP-0059's 30 trades and 20 sessions.
+
+How it takes effect:
+
+- `wt.risk.stop_rule` reads an optional scope under `S.stop_rule`:
+  `counts: {trial: HYP-0076, since: <switch-on date>}`. With it, a closed trade counts only if it is journaled with
+  that `trial` on a `day` on or after `since`. Without it, every closed trade counts, as before.
+- The key is added in the same change that puts HYP-0076 in `S.switched_on`, with the switch-on date recorded there.
+  A test of the shipped config fails if HYP-0076 is switched on without it.
+- For HYP-0076, this note replaces the reading in the note of 2026-11-25 that the stop rule "keeps counting sleeve S's
+  journal across the switch".
+- A latch the rule has already set stays in the virtual account file as it is. The code does not clear it. Only a
+  decision record clears it, as section 4 says.

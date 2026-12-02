@@ -1,0 +1,13 @@
+id: HYP-0077
+trial: "V2-SHADOW-RANK1"
+family: S                       # the stock desk's paper book (DEC-0066): forward-only trials, counted apart from the global 87; total 7 with HYP-0078
+spec: none                      # the rule is DEC-0086 "The rule (frozen)" with the one change in DEC-0087 "The arms (frozen)"
+status: proposed                # DEC-0087 PROPOSED 2026-12-02; nothing is built or run until it is ACCEPTED
+arm: shadow                     # journal only, its own virtual US$600 book, simulated fills (DEC-0087 "The simulator"); places no order
+statement: "Recorded beside HYP-0076 on the same sessions, DEC-0086's rule with its candidates cut to rank 1 only earns more R per session than the same rule as written (control K), both filled by DEC-0087's simulator."
+rule: gap_hunter_v2
+change: {candidates: rank_1_only}          # every other value is DEC-0086's, as frozen in HYP-0076
+baseline: control_K                        # DEC-0086 as written, through the same simulator; not a trial
+frozen: {unit: session, measure: R_per_session_difference_vs_control, pairing: session, interval: [2.5, 97.5], resample_unit: session, resamples: 10000, seed: 20261202, multiplicity: holm_across_HYP-0077_HYP-0078, too_few: {arm_trades: 30, arm_sessions: 20, control_trades: 30}, reread_at_sessions: 60}
+config: research/experiments/EXP-0060-gap-hunter-v2-shadow-arms/config.yaml
+evidence: {decision: DEC-0087, builds_on: DEC-0086, experiments: [EXP-0060-gap-hunter-v2-shadow-arms]}

@@ -45,6 +45,7 @@ SDK_FEED_CALLS = {name for name, cls in vars(sdk_requests).items()
 KNOWN_IMPLICIT: dict[str, str] = {}
 # The raw data requests the B9 inventory found: the scan must keep seeing each one (by file), or it passes vacuously.
 KNOWN_REQUESTS = {"scripts/gap_expiry_audit.py": 1, "scripts/r3_run.py": 1, "scripts/replay_check_b.py": 1, "scripts/replay_check_s.py": 1,
+                  "scripts/replay_check_v2.py": 1,
                   "src/wt/data/alpaca.py": 1, "src/wt/data/tape.py": 1, "src/wt/lab/probe.py": 4,
                   "src/wt/live/runner_b.py": 2, "src/wt/live/runner_o.py": 4, "src/wt/live/runner_s.py": 3,
                   "src/wt/live/scan_s.py": 1,

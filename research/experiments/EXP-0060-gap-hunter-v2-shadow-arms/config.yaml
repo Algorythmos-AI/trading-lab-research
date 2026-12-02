@@ -1,0 +1,35 @@
+# EXP-0060: two shadow arms beside Gap Hunter v2 (DEC-0087). Journal only: no order is sent, cancelled or changed.
+experiment: EXP-0060
+status: proposed                # DEC-0087 PROPOSED 2026-12-02; registered when it is ACCEPTED; runs only once switched on (S.shadow_on)
+decision: DEC-0087
+hypotheses: [HYP-0077, HYP-0078]
+trials: 2                       # family S, 5 to 7; the global count stays at 87
+instrument: control_K           # DEC-0086 as written through the same simulator; the baseline, not a trial
+question: >
+  On the sessions HYP-0076 trades, does cutting the candidates to rank 1 (HYP-0077), or removing the one-minute MACD veto (HYP-0078),
+  earn more R per session than DEC-0086 as written, all three filled by the same simulator?
+driver: python -m wt.live.runner_s            # beside HYP-0076, journal event v2_shadow, one guard per arm
+switch: config/risk.yaml S.shadow_on lists the trial ids, plus a dated note in DEC-0087
+books: each arm and control K keep their own US$600 virtual book (DEC-0066 limits and day stop, DEC-0086 day limits and size); never added to the paper book
+inputs: the bars, quotes and minute scan HYP-0076 reads (EXP-0059 "inputs"); the arms may fetch bars for their own candidates
+simulator:                      # DEC-0087 "The simulator (frozen)"
+  entry: {limit: ask_plus_min_0.10_or_3pct, fills_if: next_bar_high_ge_trigger_and_low_le_limit, price: max_trigger_ask_plus_0.02_capped_at_limit, else: cancelled_after_60s}
+  stop: {when: bar_low_le_stop, price: min_stop_bar_open_minus_0.02}
+  first_target: {when: bar_high_ge_target, price: target}
+  same_bar: stop_first
+  other_exits: next_bar_open_minus_0.02          # quick fail, trail, topping tail
+  flat: bar_1000_open_minus_0.02
+  no_bar_or_quote: no_decision; a held position exits at the next bar's open minus 0.02
+first_session: HYP-0076's first session at the earliest, and only once switched on
+counts_first:                   # reported every session; no R is read before the minimums hold
+  - sessions; entries, fills and cancels per arm and for control K
+  - entries an arm took that control K did not, and the reverse
+  - shadow faults, by arm
+measures:
+  primary: R per session, arm minus control K, paired by session; 95% bootstrap interval, sessions resampled, 10000 resamples, seed 20261202
+  multiplicity: Holm across HYP-0077 and HYP-0078
+  too_few: {arm_trades: 30, arm_sessions: 20, control_trades: 30}   # no verdict before all hold
+  verdict: better when the corrected lower bound is above 0; worse when the corrected upper bound is below 0; otherwise undecided, read once more at 60 sessions
+  secondary: [mean R per closed trade per arm, trades per session, control K against HYP-0076 paper R (simulator optimism)]   # reported, gating nothing
+reports:
+  never: [a setup name, a headline, a catalyst category, a symbol]   # AGENTS.md data classes; trials are named by id
