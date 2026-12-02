@@ -144,6 +144,11 @@ def drive_gap_watch() -> list[tuple[str, str]]:
         for alive, armed in ((True, False), (False, True), (False, False)):
             for held in (0, 1, N, T):
                 out += [alerts.render(f.title, f.message) for f in gw.findings(now, op, cl, hb, alive, armed, held)]
+    for held in (1, N, T):                                               # Gap Hunter v2: open with no runner
+        f = gw.v2_finding(dt.datetime.combine(day, dt.time(7, 30), tzinfo=ET), cl, False, held)
+        if f is not None:
+            out.append(alerts.render(f.title, f.message))
+    out.append(alerts.render("Gap Hunter v2: no unwatched position", "Its positions are watched again."))
     assert len(out) > 20
     return out
 
@@ -299,10 +304,13 @@ site(f"{RS}::_session.on_entry::'paper-s:position' | 'Gap Hunter is in a trade'"
 site(f"{RS}::_session.mom_place::'paper-s:clock-skew' | 'Sleeve S clock check: ok'", {})
 site(f"{RS}::_session.mom_place::'paper-s:clock-skew' | 'Sleeve S skipped an entry: clock check failed'", {"skew": N})
 site(f"{RS}::_session.mom_manage::'paper-s:data-timeout' | 'Gap Hunter has no quotes for an open position'", {})
+site(f"{RS}::_session.mom_send_exit::'paper-s:exit-missed' | 'Gap Hunter\'s exit is not filling'", {})
 site(f"{RS}::_session::'paper-s:entries-off' | 'Gap Hunter armed with new entries off'", {"off": [T, T]})
 site(f"{RS}::_session::'paper-s:loop-error' | 'Gap Hunter\'s poll keeps failing'", {"loop_errs": [T]})
 site("src/wt/ops/gap_watch.py::run::f'{f.key}:{day}' | f.title", lambda *_: drive_gap_watch())
 site("src/wt/ops/gap_watch.py::run::f'{key}:{day}' | 'Gap Hunter: running and armed'", lambda *_: drive_gap_watch())
+site("src/wt/ops/gap_watch.py::run::f'{V2_KEY}:{day}' | 'Gap Hunter v2: no unwatched position'",
+     lambda *_: drive_gap_watch())
 RO = "src/wt/live/runner_o.py::Runner"
 site(f"{RO}.give_up_arm::'arm-broker' | 'Options clone: broker unreachable at arm'", {"e": E})
 site(f"{RO}.connect_at_arm::'flatten-required' | 'Options clone: a position no plan knows'", {})

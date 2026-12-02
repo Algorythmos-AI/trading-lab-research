@@ -270,3 +270,44 @@ def test_a_spike_before_the_fill_does_not_count_as_a_new_high():
     assert sl.mom_exit_step(s, t + pd.Timedelta(seconds=20), 495, 5.11, 5.12, spike) is None and not s.new_high
     assert sl.mom_exit_step(s, t + pd.Timedelta(minutes=2), 497, 5.09, 5.10, stall.iloc[:3]) is None
     assert sl.mom_exit_step(s, t + pd.Timedelta(minutes=3), 498, 5.09, 5.10, stall) == ("all", "quick_fail")
+
+
+# ---- execution choices the record leaves open (DEC-0086 note of 2026-12-02) ------------------------------------------
+def test_pdt_guard_needs_both_readings():
+    assert sl.pdt_block(10_000.0, 3) and not sl.pdt_block(10_000.0, 2) and not sl.pdt_block(30_000.0, 5)
+    assert not sl.pdt_block(None, 5) and not sl.pdt_block(10_000.0, None)
+
+
+def test_last_trade_age_limits():
+    assert not sl.last_too_old(30.0, 8 * 60) and sl.last_too_old(30.1, 8 * 60)
+    assert not sl.last_too_old(10.0, 9 * 60 + 45) and sl.last_too_old(10.1, 9 * 60 + 45)
+    assert sl.last_too_old(None, 8 * 60)
+
+
+def test_the_exit_ladder():
+    pre = 8 * 60
+    assert [sl.exit_try(m, pre, "stop") for m in range(5)] == [("limit", 1), ("limit", 2), ("limit", 3),
+                                                              ("limit", 3), ("limit", 3)]
+    rth = 9 * 60 + 40
+    assert [sl.exit_try(m, rth, "stop") for m in range(3)] == [("limit", 1), ("limit", 1), ("market", 0)]
+    assert sl.exit_try(0, 10 * 60, "time_1000") == ("market", 0)
+    assert sl.exit_try(1, 10 * 60, "quick_fail") == ("market", 0)      # decided at 09:59, missed once: market at 10:00
+    assert sl.exit_try(0, 10 * 60 + 3, "trail") == ("market", 0)
+
+
+def test_an_exit_try_counts_as_a_miss_only_when_the_broker_had_it():
+    from dataclasses import replace
+
+    from wt.core.types import Order, OrderStatus
+    o = Order(symbol="X", side="sell", qty=1, type="limit", limit_price=1.0, client_order_id="x")
+    assert not sl.exit_reached(None)                               # refused before it was sent (no fresh bid)
+    assert sl.exit_reached(replace(o, status=OrderStatus.CANCELED))
+    assert sl.exit_reached(replace(o, status=OrderStatus.FILLED))
+    assert not sl.exit_reached(replace(o, status=OrderStatus.REJECTED))
+    assert sl.exit_limit_k(5.00, 1) == 4.90 and sl.exit_limit_k(5.00, 3) == 4.70 and sl.exit_limit_k(2.00, 2) == 1.88
+
+
+def test_slippage_against_the_decision_quote():
+    assert sl.slippage(5.75, 5.74, 0.10, "buy") == (1.0, 0.1)
+    assert sl.slippage(5.60, 5.62, 0.10, "sell") == (2.0, 0.2)
+    assert sl.slippage(5.60, 5.62, 0.0, "sell") == (2.0, None)

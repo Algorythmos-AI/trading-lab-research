@@ -23,7 +23,7 @@ def snap(last=6.5, prev=5.0, traded=DAY, bar_day=PREV, bid=6.49, ask=6.51):
 
 
 def test_the_prefilter_reads_the_previous_close_from_either_bar():
-    assert ss.parse_mom_snapshot(snap(), DAY, PREV) == ss.MomSnap(6.5, 5.0, 6.49, 6.51)
+    assert ss.parse_mom_snapshot(snap(), DAY, PREV) == ss.MomSnap(6.5, 5.0, 6.49, 6.51, pd.Timestamp(ts(DAY, "07:30")))
     s = {**snap(bar_day=DAY), "prevDailyBar": {"t": ts(PREV, "00:00"), "c": 4.0}}
     assert ss.parse_mom_snapshot(s, DAY, PREV).prev_close_raw == 4.0
 

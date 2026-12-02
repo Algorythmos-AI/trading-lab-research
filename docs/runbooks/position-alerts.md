@@ -89,5 +89,13 @@ order rests at the broker while the runner runs: it sells with a limit at the bi
   fills under their stop) cannot fire, since no stop order fills. A watched position with no fresh bid is journaled
   `watch_blind` and paged as `paper-s:data-timeout` after 2 minutes.
 - If the runner dies with a position open, nothing protects it until systemd restarts the job (`paper-s` restarts on
-  failure). After the close the watch ends and an open position gets a resting GTC stop, as on any other day.
+  failure, 60 s apart, at most 3 times in 6 h). The outside watch (`wt.ops.gap_watch`, run by the live-document job
+  every minute in its window and by the publisher every 5 minutes) pages `paper-s:v2-unprotected` (priority 5) while a
+  v2 plan holds shares and no runner process is alive. Restart `paper-s`, or sell in the broker by hand. After the
+  close the watch ends and an open position gets a resting GTC stop, as on any other day.
+- An exit that does not fill is asked again with a wider price before 09:30 (1x, 2x, then 3x the pad under the bid);
+  the third miss pages `paper-s:exit-missed` (priority 5). From 09:30 two missed limits become a market sale, and at
+  10:00 the position is sold at the market at once. The journal rows are `exit_missed` and `exit_escalation`.
+- With the account under US$25,000 and 3 day trades counted in 5 sessions, no new entry is taken (`pdt_guard`, DEC-0086
+  note of 2026-12-02). Exits are never held back by it.
 

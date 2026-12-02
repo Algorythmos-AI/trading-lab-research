@@ -165,3 +165,29 @@ def test_the_publish_job_never_fails_over_the_watch(monkeypatch, capsys):
     monkeypatch.setattr(gw, "run", boom)
     publish.gap_hunter_watch()
     assert "could not run (RuntimeError)" in capsys.readouterr().out
+
+
+# ---- Gap Hunter v2 (DEC-0086): a position with no stop at the broker and no runner watching it ------------------------
+def test_a_v2_position_with_no_runner_pages_from_the_pre_market_to_the_close():
+    f = gw.v2_finding(et(7, 30), CLOSE, False, 1)
+    assert f is not None and f.key == "paper-s:v2-unprotected" and f.priority == 5
+    assert gw.v2_finding(et(7, 30), CLOSE, True, 1) is None              # the runner is up: it watches the stop
+    assert gw.v2_finding(et(7, 30), CLOSE, False, 0) is None
+    assert gw.v2_finding(et(3, 59), CLOSE, False, 1) is None
+    assert gw.v2_finding(et(16, 0), CLOSE, False, 1) is None             # after the close a GTC stop rests
+    assert gw.v2_finding(et(7, 30), None, False, 1) is None              # no session today
+
+
+def test_only_v2_plans_holding_shares_count(tmp_path):
+    plans = tmp_path / "plans"
+    plans.mkdir()
+    today = "2026-12-03"
+    for name, raw in (("a", {"kind": "mom", "state": "in_position", "date": today}),
+                      ("b", {"kind": "mom", "state": "closed", "date": today}),
+                      ("c", {"kind": "gap", "state": "in_position", "date": today}),
+                      ("d", {"kind": "mom", "state": "exiting", "date": today}),
+                      ("f", {"kind": "mom", "state": "in_position", "date": "2026-12-02"}),   # held over: its GTC stop rests
+                      ("g", {"kind": "mom", "state": "in_position"})):                        # no date: not today's
+        (plans / f"{name}.json").write_text(json.dumps(raw))
+    (plans / "e.json").write_text("not json")
+    assert gw.v2_open_positions(plans, dt.date(2026, 12, 3)) == 2

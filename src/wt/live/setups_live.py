@@ -47,6 +47,7 @@ import pandas as pd
 from wt.backtest.engine import EntrySignal
 from wt.backtest.management import ema as _engine_ema
 from wt.core.clock import ET
+from wt.core.types import OrderStatus
 from wt.signals.bars import PM_OPEN, RTH_OPEN, bucket_complete_at, et_minutes, resample_clock
 from wt.signals.common import ema
 from wt.signals.musts import first_minute_volume_ok, nearest_above, reward_risk_ok, spread_ok
@@ -1073,3 +1074,55 @@ def mom_shares(equity: float, factor: float, trigger: float, stop: float, limit:
         return 0
     n = int(risk // dist)
     return max(0, min(n, int(settled_cash // limit), int(max_notional // limit), int(max_qty)))
+
+
+# ---- v2 execution choices the record leaves open (DEC-0086 dated note of 2026-12-02) ---------------------------------
+# None of these changes a rule, a threshold or a score of DEC-0086. They decide what the record does not say: what
+# the desk does when an order does not fill, when the account's day-trade count binds, and when a price is stale.
+PDT_EQUITY = 25_000.0              # under this the broker's pattern-day-trader rule binds
+PDT_DAYTRADES = 3                  # day trades in 5 sessions after which a 4th would be refused
+LAST_AGE_PRE_S = 30.0              # the newest trade may be this old at an entry decision before 09:30 ...
+LAST_AGE_RTH_S = 10.0              # ... and this old from 09:30
+EXIT_MARKET_AFTER = 2              # from 09:30: missed limit tries before a market sell
+EXIT_PAD_STEPS = 3                 # before 09:30: the pad widens 1x, 2x, then 3x on each missed try
+EXIT_PAGE_AFTER = 3                # before 09:30: missed tries before the owner is paged
+
+
+def pdt_block(equity: float | None, daytrade_count: int | None) -> bool:
+    """Would a new entry risk the broker refusing a 4th day trade in 5 sessions (and so a later exit)? Only when
+    both readings are known: equity under US$25,000 and at least 3 day trades counted."""
+    return equity is not None and daytrade_count is not None and equity < PDT_EQUITY and daytrade_count >= PDT_DAYTRADES
+
+
+def last_too_old(age_s: float | None, now_min: int) -> bool:
+    """Is the last trade too old to decide an entry on (unknown age is too old)?"""
+    limit = LAST_AGE_PRE_S if now_min < MOM_OPEN_VETO_MIN else LAST_AGE_RTH_S
+    return age_s is None or age_s > limit
+
+
+def exit_try(misses: int, now_min: int, reason: str) -> tuple[str, int]:
+    """How the next exit order is sent after `misses` missed tries: ("market", 0) or ("limit", pad multiple).
+    From 09:30 a market sell after two missed limits, and from 10:00 at once, whatever reason was decided (a quick
+    fail decided at 09:59 is not tried again as a limit at 10:00); before 09:30 the pad widens."""
+    after_open = now_min >= MOM_OPEN_VETO_MIN
+    if after_open and (now_min >= MOM_FLAT_MIN or reason == "time_1000" or misses >= EXIT_MARKET_AFTER):
+        return "market", 0
+    return "limit", 1 if after_open else min(misses + 1, EXIT_PAD_STEPS)
+
+
+def exit_reached(order: Any) -> bool:
+    """Did an exit try reach the broker (an order it knows, not one it rejected)? A try the guard refused before it
+    was sent, e.g. with no fresh bid, is not a miss: it neither widens the pad nor counts toward the page."""
+    return order is not None and getattr(order, "status", None) != OrderStatus.REJECTED
+
+
+def exit_limit_k(bid: float, k: int) -> float:
+    """The bid less k times the pad, on the cent grid (never under a cent)."""
+    return max(round(bid - k * pad(bid), 2), 0.01)
+
+
+def slippage(fill: float, ref: float, risk: float, side: str) -> tuple[float, float | None]:
+    """(cents a share, R) a fill gave up against the quote it was decided on: a buy against the ask, a sell against
+    the bid. Positive is worse than the quote."""
+    c = (fill - ref) if side == "buy" else (ref - fill)
+    return round(c * 100, 2), (round(c / risk, 4) if risk > 0 else None)

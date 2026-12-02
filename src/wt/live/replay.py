@@ -443,7 +443,7 @@ class BarFillBroker(SimBroker):
         if qty < 1:
             return
         price = round(price, 4)
-        self.fill(o.client_order_id, price, qty)
+        self.fill(o.client_order_id, price, qty, at=_utc(self._rc.now()).isoformat())
         self.fills.append(Fill(pd.Timestamp(t), o.client_order_id, o.symbol, o.side, qty, price, rule))
         if o.side == "buy" and bar is not None:
             self._entry_bar[o.symbol] = bar

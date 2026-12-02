@@ -85,9 +85,13 @@ def m1_day(after: list[tuple]) -> list[tuple]:
     return m1_rows() + [M1_BREAK] + after
 
 
-def flat_and_watched(b: BarFillBroker, rows: list[dict]) -> None:
+def flat_and_watched(b: BarFillBroker, rows: list[dict], market_from_open: bool = False) -> None:
     assert not [p for p in b.positions() if p.qty]
-    assert all(o.extended_hours and o.type == "limit" for o in b.orders.values())    # no stop, no market order
+    for o in b.orders.values():                                                       # no stop; no market order
+        if market_from_open and o.type == "market":                                   # but the 10:00 one, from 09:30
+            assert o.side == "sell" and b.placed_at[o.client_order_id] >= pd.Timestamp(at(9, 30))
+            continue
+        assert o.extended_hours and o.type == "limit"
     assert not events(rows, "unprotected") and not events(rows, "execution_stop")
     for fault in ("watch_blind", "mom_scan_failed", "mom_price_failed"):
         assert not events(rows, fault), fault
@@ -109,6 +113,13 @@ def test_first_pullback_then_half_off_and_the_trail(v2):
     assert part["reason"] == "first_target" and part["qty"] == filled["qty"] // 2
     assert closed["reason"] == "under_prior_low" and closed["R"] > 0
     assert one(rows, "stop_moved")["stop"] == pytest.approx(filled["price"])
+    # EXP-0059's execution fields: broker fill times, fills and slippage against the decision quote
+    assert placed["cash_capped"] is False and placed["last_age_s"] is not None
+    assert filled["filled_at"] and filled["slip_c"] == pytest.approx((filled["price"] - ask) * 100, abs=1e-6)
+    assert part["fill_qty"] == part["qty"] and part["fill_price"] and part["filled_at"]
+    assert [leg["kind"] for leg in closed["legs"]] == ["half", "exit"]
+    assert all(leg["filled_at"] and "slip_c" in leg and "slip_r" in leg for leg in closed["legs"])
+    assert one(rows, "pdt_state")["daytrade_count"] is None
     scans = events(rows, "mom_scan")
     assert scans and all("symbol" not in json.dumps(r.get("candidates")) for r in scans)
     flat_and_watched(b, rows)
@@ -142,7 +153,10 @@ def test_flat_by_ten(v2):
     closed = one(rows, "trade_closed")
     assert closed["reason"] == "time_1000"
     assert one(rows, "exit_signal")["reason"] == "time_1000"
-    flat_and_watched(b, rows)
+    esc = one(rows, "exit_escalation")                                       # 10:00: a market sell at once
+    assert esc["how"] == "market" and esc["reason"] == "time_1000"
+    assert [o.type for o in b.orders.values() if o.side == "sell"] == ["market"]
+    flat_and_watched(b, rows, market_from_open=True)
 
 
 def test_a_spread_refusal(v2):
@@ -170,6 +184,7 @@ def test_the_settled_cash_cap(v2):
     placed = one(rows, "entry_placed")
     assert placed["qty"] == int(100.0 // placed["limit"])                   # under the 1%-risk size of 27
     assert placed["qty"] < sl.mom_shares(600.0, 0.5, 5.71, 5.62, placed["limit"], 600.0, 600, 600.0)
+    assert placed["cash_capped"] is True
     flat_and_watched(b, rows)
 
 
@@ -250,3 +265,73 @@ def test_an_adopted_position_leaves_with_one_extended_limit_before_the_open_not_
     assert len(stops) == 1                                                                 # never cancelled and put back
     sold = next(f for f in broker.fills if f.symbol == "OLD" and f.side == "sell")
     assert sold.t < pd.Timestamp(at(9, 30))                                                # out before the open
+
+
+
+class SlowSells(BarFillBroker):
+    """A broker whose book takes no sell before `fills_from`: every exit try misses until then."""
+    fills_from = None
+
+    def _fill(self, o, t, price, qty, rule, bar=None):
+        if o.side == "sell" and self.fills_from is not None and pd.Timestamp(self._rc.now()) < self.fills_from:
+            return
+        super()._fill(o, t, price, qty, rule, bar)
+
+
+def test_a_pre_market_exit_that_misses_widens_three_times_and_pages(v2):
+    from wt.ops.alerts import Pager  # noqa: F401 — the runner's own pager, fed a capturing sink
+    sent = []
+
+    class Sink:
+        def fire(self, key, title, message, priority=3, **kw):
+            sent.append((key, title, message))
+            return True
+
+        def once_per_day(self, key, title, message, priority=3, **kw):
+            return self.fire(key, title, message, priority)
+
+        def resolve(self, *a, **kw):
+            return True
+    tape = tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)] + [(5.58, 5.59, 5.57, 5.58, 20_000)] * 20)})
+    clock = ReplayClock(at(6, 55))
+    b = SlowSells(clock, tape, SESS)
+    b.fills_from = pd.Timestamp(at(8, 0))
+    runner_s.run(DAY, poll_s=10.0, broker=b, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                 sleep_fn=clock.sleep, environ=KEYS, alerts=Sink())
+    rows = journal(v2)
+    sells = sorted((o for o in b.orders.values() if o.side == "sell"), key=lambda o: b.placed_at[o.client_order_id])
+    pads = [o.limit_price for o in sells]
+    assert len(sells) >= 4 and all(o.type == "limit" and o.extended_hours for o in sells)
+    assert pads[0] > pads[1] > pads[2]                                     # 1x, 2x, 3x the pad under the bid
+    assert [r["pad_k"] for r in events(rows, "exit_escalation")][:2] == [2, 3]
+    assert [r["misses"] for r in events(rows, "exit_missed")][:3] == [1, 2, 3]
+    assert [k for k, _, _ in sent].count("paper-s:exit-missed") == 1
+    assert all("ABC" not in title + message for _, title, message in sent)  # pages stay symbol-free
+    assert one(rows, "trade_closed")["exit_misses"] >= 3
+    assert not [p for p in b.positions() if p.qty]
+
+
+def test_the_pdt_guard_refuses_a_fourth_day_trade_but_never_an_exit(v2):
+    tape = tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])})
+    clock = ReplayClock(at(6, 55))
+    b = BarFillBroker(clock, tape, SESS, cash=10_000.0)
+    b.daytrade_count = 3                                                    # a 4th day trade could be refused
+    runner_s.run(DAY, poll_s=10.0, broker=b, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                 sleep_fn=clock.sleep, environ=KEYS)
+    rows = journal(v2)
+    assert not events(rows, "entry_placed") and not b.orders
+    assert one(rows, "pdt_guard")["daytrade_count"] == 3
+    assert any("pdt_guard" in r["blockers"] for r in events(rows, "signal_blocked"))
+    assert one(rows, "pdt_state")["equity_under_25k"] is True
+
+    # the same day with two counted: the entry is taken; the count reaching three after the fill never holds the exit
+    v2.joinpath("live", "smallcap_journal.jsonl").unlink()
+    clock = ReplayClock(at(6, 55))
+    b = BarFillBroker(clock, tape, SESS, cash=10_000.0)
+    b.daytrade_count = 2
+    clock.hooks.append(lambda now: setattr(b, "daytrade_count", 3) if any(f.side == "buy" for f in b.fills) else None)
+    runner_s.run(DAY, poll_s=10.0, broker=b, rest=ReplayREST(clock, tape, SESS), now_fn=clock.now,
+                 sleep_fn=clock.sleep, environ=KEYS)
+    rows = journal(v2)
+    assert one(rows, "entry_placed") and one(rows, "trade_closed")["reason"] == "stop"
+    assert not [p for p in b.positions() if p.qty]
