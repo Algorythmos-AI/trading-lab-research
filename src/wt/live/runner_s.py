@@ -1009,9 +1009,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 account_unsaved = True
         if p.origin == "entry":
             pager.fire("paper-s:position", "Gap Hunter is in a trade",
-                       "Its entry filled and its stop is watched by the runner (no stop rests before the open). "
-                       "The session's journal (entry_filled) has the trade." if isinstance(p, MomPlan) else
-                       "Its entry filled and its stop rests. The session's journal (entry_filled) has the trade.", 3)
+                       "Its entry filled. Its stop rests at the broker, or under Gap Hunter v2 the runner watches it. "
+                       "The session's journal (entry_filled) has the trade.", 3)
         log("entry_filled", trade_id=p.trade_id, symbol=p.symbol, qty=p.filled_qty, price=p.avg_entry,
             nbbo=nbbo(p.symbol), **({"code": p.code} if isinstance(p, (GapPlan, MomPlan)) else {}),
             **({"rank": p.rank, "size": p.size} if isinstance(p, MomPlan) else {}))
