@@ -44,7 +44,8 @@ result exists. This record changes no rule. Any later record that changes rule d
 - **Which names:** before 09:30 only, the names whose news rule d read at that scan (today's bars have not failed
   them). Names whose only failing code is `news` are read first.
 - **Never in an entry's way:** the shadow runs only at a scan with no candidate. It makes at most 10 SEC reads a scan.
-  Each read is cut off at 5 seconds from the shadow's start or at the scan's own deadline, whichever is sooner. The
+  Each read runs on the shadow's own single worker, and the scan stops waiting for it at 5 seconds from the shadow's
+  start or at its own deadline, whichever is sooner; while a read is still running, no new one starts. The
   names left are counted as skipped. A scan that ran out of time before reading the store has no names here and
   records nothing.
 - **Never fails the scan:** any error in the shadow is one `news_shadow_error` count, and the scan is journaled as

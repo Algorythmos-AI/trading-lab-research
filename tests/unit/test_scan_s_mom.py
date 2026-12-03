@@ -456,3 +456,23 @@ def test_each_shadow_read_runs_under_its_budget():
     sc = scanner(NewsRest(), cik_of=lambda s: 1, sec=lambda c: seen.append(time_left()) or subs(), news_shadow=True)
     sc.news_shadow_notes(Res(), {"A": reading("A")}, {"A": False}, now)
     assert seen and seen[0] is not None and 0 < seen[0] <= ss.MOM_SHADOW_BUDGET_S
+
+
+def test_a_slow_shadow_read_is_not_waited_for(monkeypatch):
+    import threading
+    import time as _t
+    monkeypatch.setattr(ss, "MOM_SHADOW_BUDGET_S", 0.2)
+    now = pd.Timestamp(ts(DAY, "08:00")).to_pydatetime()
+    gate = threading.Event()
+
+    def slow(cik):
+        gate.wait(5)                                       # a body that trickles past the budget
+        return subs()
+    sc = scanner(NewsRest(), cik_of=lambda s: ord(s), sec=slow, news_shadow=True)
+    fresh = {"A": False, "B": False}
+    t0 = _t.monotonic()
+    got = sc.news_shadow_notes(Res(), {s: reading(s) for s in fresh}, fresh, now)
+    assert _t.monotonic() - t0 < 1.0 and got["news_shadow_skipped"] == 2
+    again = sc.news_shadow_notes(Res(), {s: reading(s) for s in fresh}, fresh, now)
+    assert again["news_shadow_skipped"] == 2                # the read still in flight: no second one is started
+    gate.set()

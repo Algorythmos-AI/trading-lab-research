@@ -518,6 +518,8 @@ class MomScanner:
     bars_lock: Any = field(default_factory=threading.Lock)     # the bar cache: refreshed from two threads
     sec_cache: dict[int, Any] = field(default_factory=dict)     # CIK -> submissions JSON, read once a session
     news_shadow: bool = False            # DEC-0089: journal the SEC reading of rule d beside the store's (live runner)
+    shadow_pool: Any = None              # one worker for the shadow's SEC reads (made on first use)
+    shadow_job: Any = None               # its read in flight, if any
     sec_live: dict[int, tuple[float, Any]] = field(default_factory=dict)   # CIK -> (monotonic read time, JSON)
     dropped: list[str] = field(default_factory=list)            # names the last scan's deadline cut short
     end: float | None = None                                    # the running scan's own deadline (time.monotonic)
@@ -770,6 +772,27 @@ class MomScanner:
             extra = {"news_shadow_error": 1}
         return replace(res, notes=dict(sorted({**res.notes, **extra}.items()))) if extra else res
 
+    def _shadow_read(self, cik: int, stop: float) -> tuple[bool, Any]:
+        """(finished, the SEC JSON or None) for one shadow read, waited for until `stop` (time.monotonic) at most.
+        Requests' read timeout bounds silence, not a slow body, so the read runs on the shadow's own single worker and
+        the scan stops waiting at `stop`. A read still running from before means no new one (not finished)."""
+        import concurrent.futures as cf
+
+        from wt.data.alpaca import call_deadline
+        if self.shadow_job is not None and not self.shadow_job.done():
+            return False, None
+        if self.shadow_pool is None:
+            self.shadow_pool = cf.ThreadPoolExecutor(1, thread_name_prefix="sec-shadow")
+
+        def run() -> Any:
+            with call_deadline(stop):                    # its connect and read timeouts are cut to the time left
+                return self.sec(cik)
+        self.shadow_job = self.shadow_pool.submit(run)
+        try:
+            return True, self.shadow_job.result(timeout=max(stop - time.monotonic(), 0.0))
+        except cf.TimeoutError:
+            return False, None
+
     def news_shadow_notes(self, res: Any, readings: Mapping[str, Any], fresh: Mapping[str, bool | None],
                           now: dt.datetime) -> dict[str, int]:
         """DEC-0089's counts for one scan before 09:30: for each name whose news was read from the store (`fresh`),
@@ -777,7 +800,6 @@ class MomScanner:
         rule's answer is untouched. Read only at a scan with no candidate (an entry never waits on it), at most
         MOM_SHADOW_READS SEC reads within MOM_SHADOW_BUDGET_S and the scan's deadline; the names left are skipped.
         `news_sole`: names whose only failing code is `news`; `news_sole_sec`: of those, the ones SEC says are fresh."""
-        from wt.data.alpaca import call_deadline
         from wt.scanner import momentum as mom
         if minute_of_day(now) >= mom.NEWS_UNTIL_MIN or not fresh:
             return {}
@@ -806,8 +828,11 @@ class MomScanner:
                         continue
                     reads += 1
                     stop = t0 + MOM_SHADOW_BUDGET_S if self.end is None else min(t0 + MOM_SHADOW_BUDGET_S, self.end)
-                    with call_deadline(stop):            # the read itself stops at the budget and the deadline
-                        js = self.sec(cik)
+                    ok, js = self._shadow_read(cik, stop)
+                    if not ok:                           # still reading at the budget: the rest are skipped
+                        add("news_shadow_skipped")
+                        reads = MOM_SHADOW_READS
+                        continue
                     got = (time.monotonic(), js) if js is not None else None
                     if got is not None:
                         self.sec_live[cik] = got

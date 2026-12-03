@@ -60,7 +60,10 @@ The table between the markers is generated from `JOBS`. If you change the schedu
   also decides the watched stop every 2 s between full polls, from one quote-and-trade read. Once a minute the held
   name's bars are refreshed before that read; a slow read gives up after 3 s, so the stop waits at most 3 s for it. The minute scan runs on
   its own thread: it ends itself at 38 s, and none of its reads outlives 45 s. The poll waits at most 5 s for it (1.5 s
-  with a plan in play) and takes the result at a later poll. Market data is capped at 1,000 calls a minute, and 100 of
+  with a plan in play) and takes the result at a later poll. Before 09:30, a scan with no candidate also reads the
+  SEC submissions of the names whose news it read, as DEC-0089's shadow (counts in `mom_scan.notes`, never a
+  decision): at most 10 reads a scan on its own single worker, never waited for past 5 s or the scan's deadline, and
+  no new read while one is still running. Market data is capped at 1,000 calls a minute, and 100 of
   those are kept for stop and exit reads. The news read at arming gives up after 3 s. Pages: `paper-s:v2-inputs`
   (an input missing at arming), `paper-s:scan-failed:<day>` (three bad scan minutes in a row), and per trade
   `paper-s:<kind>:<attempt>:<day>` for `exit-missed`, `exit-halted`, `exit-rejected`, `stop-unconfirmed` and
