@@ -1,6 +1,6 @@
 # EXP-0060: two shadow arms beside Gap Hunter v2 (DEC-0087). Journal only: no order is sent, cancelled or changed.
 experiment: EXP-0060
-status: proposed                # DEC-0087 PROPOSED 2026-12-02; registered when it is ACCEPTED; runs only once switched on (S.shadow_on)
+status: withdrawn               # DEC-0087 WITHDRAWN 2026-12-03; never built or run
 decision: DEC-0087
 hypotheses: [HYP-0077, HYP-0078]
 trials: 2                       # family S, 5 to 7; the global count stays at 87

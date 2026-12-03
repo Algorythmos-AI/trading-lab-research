@@ -2,7 +2,7 @@ id: HYP-0077
 trial: "V2-SHADOW-RANK1"
 family: S                       # the stock desk's paper book (DEC-0066): forward-only trials, counted apart from the global 87; total 7 with HYP-0078
 spec: none                      # the rule is DEC-0086 "The rule (frozen)" with the one change in DEC-0087 "The arms (frozen)"
-status: proposed                # DEC-0087 PROPOSED 2026-12-02; nothing is built or run until it is ACCEPTED
+status: withdrawn               # DEC-0087 WITHDRAWN 2026-12-03 before any session; never built, run or counted
 arm: shadow                     # journal only, its own virtual US$600 book, simulated fills (DEC-0087 "The simulator"); places no order
 statement: "Recorded beside HYP-0076 on the same sessions, DEC-0086's rule with its candidates cut to rank 1 only earns more R per session than the same rule as written (control K), both filled by DEC-0087's simulator."
 rule: gap_hunter_v2
