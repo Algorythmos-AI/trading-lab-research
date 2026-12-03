@@ -135,6 +135,11 @@ rule, threshold or score above. No result of v2 was seen.
 - **i. The opening auction bar.** The 09:30 bar is excluded from the red-volume veto (the highest-volume red bar within
   15 bars).
 
+### 2026-12-03: DEC-0087 withdrawn
+
+DEC-0087 was withdrawn on 2026-12-03, before any session. The line above on its control K, and its listing under
+"Not included", have nothing left to apply to. Nothing in this record changes.
+
 ## The risk it takes
 
 - **Recent listings are read on less history.** Under 200 prior sessions there is no 200-day SMA, and the highs are
