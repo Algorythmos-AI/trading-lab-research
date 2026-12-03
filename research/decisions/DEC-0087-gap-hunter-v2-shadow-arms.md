@@ -148,15 +148,17 @@ with a dated note here.
 Withdrawn before HYP-0076's first session; no result of HYP-0076, of either arm or of the control was seen. The
 reasons come from EXP-0061's counts only (no P&L) and from the records:
 
-1. **Neither arm nor the control can reach its minimums in time.** In EXP-0061's replay of 157 sessions, v2 listed
-   a candidate in at most 7 to 12 of them (2.1% of 23,757 candidate minutes). Even if every such session closed one
-   trade, 30 closed trades take roughly 400 to 650 sessions. The 60-session second read and DEC-0066's 2027-03-31
-   date stop come first, so every verdict this record could give is "undecided".
+1. **Nothing measured says the arms can reach their minimums in time.** EXP-0061 records 489 minutes with a
+   candidate out of 23,757 scanned (2.1%) over 157 sessions, but not how many sessions had one, and on the source
+   trader's own names no name was both ranked and triggered (0 of 242). A candidate minute is not a trade, so the
+   replay gives no trade rate to plan on. Each arm and the control need 30 closed trades, and the 60-session second
+   read and DEC-0066's 2027-03-31 date stop bound the time. Building a simulator for a comparison with no evidence it
+   can be read is the wrong order; HYP-0076's own journal will give that rate.
 2. **Both arms change a step after the gate that binds.** Most of the source trader's in-window names fail the scan
    before ranking or the MACD veto act (first-fail codes: the price and change prefilter 131 of 222, news 47 of 222),
    and the leader check is noted on 19,120 of 23,757 minutes. Under DEC-0088 rule b, rank 1 is the leader, so the
-   rank-1 arm differs from the control only when the leader has no trigger while rank 2 or 3 does: at most 7 of 157
-   replay days. DEC-0088 rule e (the seeded MACD) already answers part of the no-MACD arm's reason.
+   rank-1 arm differs from the control only when the leader has no trigger while rank 2 or 3 does; in the replay no
+   session listed more than one name outside the source trader's own (7 such names in all). DEC-0088 rule e (the seeded MACD) already answers part of the no-MACD arm's reason.
 3. **Its text no longer matches the rule in force.** DEC-0088 redefined control K only. The arms, HYP-0077,
    HYP-0078 and EXP-0060 still state "DEC-0086 as written", and the frozen simulator predates DEC-0088 rules g and h.
    Building it would also put a three-book fill simulator inside the live sleeve-S runner.
