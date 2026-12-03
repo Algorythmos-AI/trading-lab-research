@@ -88,9 +88,10 @@ be replay artefacts and are not settled here: `prefilter_no_print` (the replay's
 trade) and `prefilter_other` (passes price and change on the raw close but is not in today's asset list, most likely
 a listing that has since gone). Neither applies to a live session, which reads the current list and live snapshots.
 
-A known approximation in the counts after qualification: the replay's m2 reading passes the daily room only, not the
-live runner's MACD seed or forming-minute volume, and its first trigger read has no price (review of #796). It touches
-only the trigger and veto counts (`c_trigger`, `d_veto`, `m_at_entry`), not the qualification counts above.
+A known approximation in the counts after qualification: the replay's trigger readings pass the daily room only.
+Neither setup gets the live runner's MACD seed (m1 and m2 both), m2 also lacks the forming-minute volume, and the first
+trigger read has no price (reviews of #796 and #799). It touches only the trigger and veto counts (`c_trigger`,
+`d_veto`, `m_at_entry`), not the qualification counts above.
 
 No threshold is changed on this result (DEC-0088; the pre-registration rule). It means v2 will list few names and
 trade rarely; the owner decides the switch-on with that known. EXP-0059's 30 trades or 20 sessions still decide it.
