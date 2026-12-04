@@ -17,10 +17,35 @@ research prose or secrets belong here (see "Data classes" in `AGENTS.md`).
 
 These went to `main` with no record written. The list comes from `git log origin/main --first-parent`, and each title
 from its pull request. It holds ids, dates and commits only. The release and hotfix pull requests themselves list
-what each one carried. Read 2026-11-25.
+what each one carried. Read 2026-12-04.
 
 | Merged (UTC) | Pull request | Kind | `main` after |
 |---|---|---|---|
+| 2026-12-04 | #803 | release | `368c3a66` |
+| 2026-12-02 | #796 | release | `026a5fae` |
+| 2026-12-02 | #788 | release | `4a6b1261` |
+| 2026-12-02 | #778 | release | `ad072ace` |
+| 2026-12-01 | #773 | release | `c86062c5` |
+| 2026-11-30 | #765 | release | `2d2ec8f7` |
+| 2026-11-30 | #762 | release | `38d090bc` |
+| 2026-11-30 | #759 | release | `fcd36a4f` |
+| 2026-11-30 | #755 | release | `605c4d81` |
+| 2026-11-30 | #752 | hotfix | `20f284a3` |
+| 2026-11-30 | #747 | release | `cb8b072a` |
+| 2026-11-29 | #744 | release | `5b0b1622` |
+| 2026-11-29 | #741 | release | `5d747ed5` |
+| 2026-11-29 | #738 | release | `ccdfcf9a` |
+| 2026-11-29 | #735 | release | `5985e737` |
+| 2026-11-29 | #732 | release | `91cab2de` |
+| 2026-11-28 | #728 | release | `2a2a7768` |
+| 2026-11-28 | #704 | release | `3976dd66` |
+| 2026-11-28 | #701 | release | `be04d909` |
+| 2026-11-27 | #695 | release | `69faddfc` |
+| 2026-11-26 | #688 | release | `85d525da` |
+| 2026-11-26 | #672 | release | `2ec677d7` |
+| 2026-11-25 | #669 | release | `8a9d9604` |
+| 2026-11-25 | #664 | release | `7f80ec7c` |
+| 2026-11-25 | #655 | release | `64583d1d` |
 | 2026-11-25 | #651 | release | `22c01cf7` |
 | 2026-11-25 | #648 | release | `12d1e4b4` |
 | 2026-11-25 | #639 | release | `1767db02` |
