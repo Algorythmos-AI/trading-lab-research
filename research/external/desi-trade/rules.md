@@ -33,7 +33,7 @@ passes.
 | R10 | Wait for the reaction at the level; never enter on the touch. | 2097337957703197175 | have (closed-bar triggers) |
 | R11 | Enter on the first pullback to VWAP or the EMA after the reaction. | 2051678736127312243, 2069800886881104166 | have (entry within 1.5 ATR of EMA9) |
 | R12 | When the planned fade fails and the level holds, take the other side. | 2031049500023009727 | deferred |
-| R34 | Use the opening candle's high and low as a level: trade the break and retest, or the reclaim, of it. | 2120576156714078340, 2124904751330648371 | testing (HYP-0081, proposed) |
+| R34 | Use the opening candle's low as a level: trade the break and retest, or the reclaim, of it. (No post in the record uses the candle's high.) | 2120576156714078340, 2124904751330648371 | testing (HYP-0081, proposed) |
 | R35 | After a wick stops the first entry, re-enter at the same level once the hold shows again. | 2123085864548913260, 2124658912456802579 | deferred: conflicts with the clone's cooldown after a loss |
 
 ## Context and when not to trade
