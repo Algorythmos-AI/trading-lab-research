@@ -82,6 +82,20 @@
     `exits_order` hash in each row); a change to either ends the trial with whatever it has. Close without a verdict
     on **2027-09-30** if it has fewer than 30 units.
 
+### When `trail_next` splits (dated note, 2026-12-04, written before acceptance)
+
+Reading the order path (`wt.oms.options`) showed two cases point 10 leaves open. This note settles them; no test,
+threshold, seed, window or close date changes.
+
+1. **The split is judged once, on the control's first close event for the trade:** its first exit decision
+   (`Runner.exit`), or, if the control closes with no exit decision before it, the close itself. A resting target
+   that fills before any exit decision is such a close, recorded `target`: it is a split, at the poll the fill is
+   booked. If the first event has any other reason (a time stop, a premium stop, a safety exit), the trade is not a
+   unit, even if a resting target later fills while that exit is being worked.
+2. **After the split the unit is on its own.** Later decisions of the control (a retry, a safety exit while its own
+   exit order is still being worked) do not touch it; only point 11's exits close it. Before the split the arm closes
+   with the control on every close, as point 9 says.
+
 ### `or_reclaim` (HYP-0081)
 
 14. **The range.** For each of the session's names, the high and low of the finished 2-minute SIP bars whose end is at
