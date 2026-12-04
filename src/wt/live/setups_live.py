@@ -48,6 +48,7 @@ from wt.backtest.engine import EntrySignal
 from wt.backtest.management import ema as _engine_ema
 from wt.core.clock import ET
 from wt.core.types import OrderStatus
+from wt.scanner.momentum import V2, V3, Rules
 from wt.signals.bars import PM_OPEN, RTH_OPEN, bucket_complete_at, et_minutes, resample_clock
 from wt.signals.common import ema
 from wt.signals.musts import first_minute_volume_ok, nearest_above, reward_risk_ok, spread_ok
@@ -709,6 +710,8 @@ def gap_stage(symbol: str, attempt: int, order: GapOrder, bars: pd.DataFrame, da
 #   * the risk bounds and the size are measured from the ask at the decision (the price the limit buy pays), not the
 #     trigger: `mom_signal` checks them on the trigger, and the runner again on the ask (`mom_risk_ok`).
 MOM_TRIAL = "HYP-0076"
+MOM_V3_TRIAL = V3.trial             # HYP-0079 (DEC-0090): Gap Hunter v3, the same desk on looser rules
+MOM_TRIALS = (MOM_TRIAL, MOM_V3_TRIAL)
 MOM_CODES = ("m1", "m2")
 MOM_START_MIN = 7 * 60               # 07:00 New York: the scan and the entries begin
 MOM_LAST_MIN = 9 * 60 + 30           # 09:30: the last entry minute, or 10:00 while the day's realised P&L is above zero
@@ -813,12 +816,13 @@ def daily_room_level(entry: float, d: DailyRoom) -> float | None:
     return min(over) if over else None
 
 
-def mom_room_ok(entry: float, stop: float, d: DailyRoom | None) -> bool | None:
-    """Room to daily resistance: (level - entry) >= 2 x (entry - stop), or blue sky. None: the daily bars are unknown."""
+def mom_room_ok(entry: float, stop: float, d: DailyRoom | None, rules: Rules = V2) -> bool | None:
+    """Room to daily resistance: (level - entry) >= 2 x (entry - stop) (V3: 1.5 x), or blue sky. None: the daily
+    bars are unknown (V3: unknown passes)."""
     if d is None:
-        return None
+        return True if rules.room_unknown_ok else None
     lvl = daily_room_level(entry, d)
-    return lvl is None or lvl - entry >= ROOM_R * (entry - stop) - 1e-9
+    return lvl is None or lvl - entry >= rules.room_r * (entry - stop) - 1e-9
 
 
 def bid_over_stop(bid: float | None, stop: float) -> bool:
@@ -862,7 +866,7 @@ class MomSignal:
         return out
 
 
-def m1_setup(bars: pd.DataFrame) -> MomSignal:
+def m1_setup(bars: pd.DataFrame, rules: Rules = V2) -> MomSignal:
     """The first-pullback pattern on the closed bars (no live price, no veto): trigger and stop, or why not."""
     if len(bars) < 2:
         return MomSignal("m1", "no_pattern")
@@ -882,9 +886,10 @@ def m1_setup(bars: pd.DataFrame) -> MomSignal:
             continue                                                # the bar before the pullback must be the leg's
         leg_low = float(low[s:e + 1].min())
         leg_high = float(h[e])
-        if made < LEG_MIN_BARS and not (leg_low > 0 and leg_high >= leg_low * (1 + LEG_MIN_GAIN) - 1e-12):
+        if made < rules.leg_min_bars and not (leg_low > 0 and leg_high >= leg_low * (1 + LEG_MIN_GAIN) - 1e-12):
             continue
-        if float(v[e + 1:].mean()) >= float(v[s:e + 1].mean()):
+        pb, leg = float(v[e + 1:].mean()), float(v[s:e + 1].mean())
+        if pb >= leg if rules.pullback_vol_strict else pb > leg + 1e-9:
             return MomSignal("m1", "pullback_volume", leg_high=leg_high, leg_low=leg_low)
         stop = round(float(low[e + 1:].min()) - TICK_UP, 2)
         trig = round(float(h[-1]) + TICK_UP, 2)
@@ -916,16 +921,18 @@ def m2_level(bars: pd.DataFrame, price: float | None) -> float:
     return level
 
 
-def m2_setup(bars: pd.DataFrame, price: float | None = None, live_volume: float | None = None) -> MomSignal:
+def m2_setup(bars: pd.DataFrame, price: float | None = None, live_volume: float | None = None,
+             rules: Rules = V2) -> MomSignal:
     """The level-break pattern (no veto): the level on the live price, the touches on the closed bars, and the forming
     minute's volume over the mean of the 20 closed bars before it (the newest closed bar's when it is unknown)."""
-    if len(bars) < LEVEL_TOUCHES:
+    touches = max(rules.level_touches, 1)
+    if len(bars) < touches:
         return MomSignal("m2", "no_pattern")
     h, c, v = _arr(bars, "h"), _arr(bars, "c"), _arr(bars, "v")
     level = m2_level(bars, price)
     w = slice(max(0, len(bars) - LEVEL_LOOKBACK), len(bars))
     touched = int(np.sum((h[w] >= level - 1e-9) & (c[w] < level - 1e-9)))
-    if touched < LEVEL_TOUCHES:
+    if touched < touches:
         return MomSignal("m2", "no_pattern")
     if live_volume is not None:
         prior = v[-VOL_AVG_N:]
@@ -940,12 +947,12 @@ def m2_setup(bars: pd.DataFrame, price: float | None = None, live_volume: float 
 
 
 def mom_vetoes(bars: pd.DataFrame, price: float, now_min_s: tuple[int, int], sig: MomSignal,
-               seed: np.ndarray | None = None) -> list[str]:
+               seed: np.ndarray | None = None, rules: Rules = V2) -> list[str]:
     """Every DEC-0086 veto that holds now, for an entry `sig` whose pattern is in place (codes, record order).
     `price`: the last trade. `now_min_s`: (minute of the New York day, second). `seed`: the MACD seed closes. An
     undefined MACD (fewer than 35 closes with the seed) is not a veto (DEC-0088 choice e)."""
     out: list[str] = []
-    hist = macd_hist(_arr(bars, "c"), seed)
+    hist = macd_hist(_arr(bars, "c"), seed) if rules.macd_veto else None
     if hist is not None and hist <= 0:
         out.append("macd")
     vw = session_vwap(bars)
@@ -976,12 +983,12 @@ def mom_vetoes(bars: pd.DataFrame, price: float, now_min_s: tuple[int, int], sig
 
 def mom_signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int],
                seed: np.ndarray | None = None, live_volume: float | None = None,
-               daily: DailyRoom | None = None) -> MomSignal:
+               daily: DailyRoom | None = None, rules: Rules = V2) -> MomSignal:
     """One entry on one candidate at a poll: "ok" when its pattern holds, the last trade is at or over its trigger,
     no veto holds, the risk per share is inside its bounds and there is room to daily resistance (`no_room`, or
     `room_unknown` with no daily reading; DEC-0088 rule a); otherwise the first reason it is not. `seed`,
     `live_volume`, `daily`: `scan_s.MomScanner.live_inputs`."""
-    sig = m1_setup(bars) if code == "m1" else m2_setup(bars, price, live_volume)
+    sig = m1_setup(bars, rules) if code == "m1" else m2_setup(bars, price, live_volume, rules)
     if sig.why != "ok" or sig.trigger is None or sig.stop is None:
         return sig
     risk = sig.trigger - sig.stop
@@ -989,12 +996,12 @@ def mom_signal(code: str, bars: pd.DataFrame, price: float | None, now_min_s: tu
         return replace(sig, why="risk_bounds")
     if price is None:
         return replace(sig, why="no_price")
-    room = mom_room_ok(sig.trigger, sig.stop, daily)
+    room = mom_room_ok(sig.trigger, sig.stop, daily, rules)
     if room is None:
         return replace(sig, why="room_unknown")
     if not room:
         return replace(sig, why="no_room")
-    veto = mom_vetoes(bars, price, now_min_s, sig, seed)
+    veto = mom_vetoes(bars, price, now_min_s, sig, seed, rules)
     if veto:
         return replace(sig, why=f"veto_{veto[0]}")
     if price < sig.trigger - 1e-9:
@@ -1010,8 +1017,8 @@ def mom_risk_ok(entry: float, stop: float) -> bool:
 
 def mom_signals(bars: pd.DataFrame, price: float | None, now_min_s: tuple[int, int],
                 seed: np.ndarray | None = None, live_volume: float | None = None,
-                daily: DailyRoom | None = None) -> dict[str, MomSignal]:
-    return {c: mom_signal(c, bars, price, now_min_s, seed, live_volume, daily) for c in MOM_CODES}
+                daily: DailyRoom | None = None, rules: Rules = V2) -> dict[str, MomSignal]:
+    return {c: mom_signal(c, bars, price, now_min_s, seed, live_volume, daily, rules) for c in MOM_CODES}
 
 
 def mom_choose(sigs: dict[str, MomSignal]) -> MomSignal | None:
@@ -1057,7 +1064,7 @@ class MomExit:
 
 
 def mom_exit_step(s: MomExit, now: pd.Timestamp, now_min: int, bid: float | None, last: float | None,
-                  bars: pd.DataFrame) -> tuple[str, str] | None:
+                  bars: pd.DataFrame, rules: Rules = V2) -> tuple[str, str] | None:
     """The first exit that applies now, as ("all" | "half", reason), or None. Advances `s` (peak, new high, the
     newest bar applied). `bars`: the closed one-minute bars; `last`: the last trade; `bid`: the current bid."""
     # only bars that start after the fill's minute: the fill minute's own high may be a trade before the fill
@@ -1069,8 +1076,8 @@ def mom_exit_step(s: MomExit, now: pd.Timestamp, now_min: int, bid: float | None
         s.peak = max(s.peak, max(seen))
     if s.peak > s.ref + 1e-9:
         s.new_high = True
-    if now_min >= MOM_FLAT_MIN:
-        return "all", "time_1000"
+    if now_min >= rules.flat_min:
+        return "all", rules.flat_reason
     if bid is not None and bid <= s.stop + 1e-9:
         return "all", "stop" if not s.half_done else "stop_breakeven"
     if not s.new_high and (now - pd.Timestamp(s.fill_at)).total_seconds() >= QUICK_FAIL_S:
@@ -1115,6 +1122,7 @@ class MomDay:
     last_lost: bool = False
     realised: float = 0.0             # US$
     peak: float = 0.0                 # US$, the highest realised P&L once it has reached +1R
+    rules: Rules = V2                 # the entry window (V3: to 10:00 whatever the day's P&L)
 
     def on_entry(self, sym: str) -> None:
         self.entries += 1
@@ -1132,9 +1140,9 @@ class MomDay:
         """Why no new entry may be taken in any name now, or None."""
         if now_min < MOM_START_MIN:
             return "before_window"
-        if now_min >= MOM_EXTENDED_LAST_MIN:
+        if now_min >= self.rules.extended_last_min:
             return "window_closed"
-        if now_min >= MOM_LAST_MIN and not self.realised > 1e-9:
+        if self.rules.extended_needs_green and now_min >= self.rules.last_min and not self.realised > 1e-9:
             return "after_0930_not_green"
         if self.entries >= MOM_ENTRIES_MAX:
             return "entries_max"
@@ -1193,12 +1201,12 @@ def last_too_old(age_s: float | None, now_min: int) -> bool:
     return age_s is None or age_s > limit
 
 
-def exit_try(misses: int, now_min: int, reason: str) -> tuple[str, int]:
+def exit_try(misses: int, now_min: int, reason: str, rules: Rules = V2) -> tuple[str, int]:
     """How the next exit order is sent after `misses` missed tries: ("market", 0) or ("limit", pad multiple).
     From 09:30 a market sell after two missed limits, and from 10:00 at once, whatever reason was decided (a quick
     fail decided at 09:59 is not tried again as a limit at 10:00); before 09:30 the pad widens."""
     after_open = now_min >= MOM_OPEN_VETO_MIN
-    if after_open and (now_min >= MOM_FLAT_MIN or reason == "time_1000" or misses >= EXIT_MARKET_AFTER):
+    if after_open and (now_min >= rules.flat_min or reason == rules.flat_reason or misses >= EXIT_MARKET_AFTER):
         return "market", 0
     return "limit", 1 if after_open else min(misses + 1, EXIT_PAD_STEPS)
 

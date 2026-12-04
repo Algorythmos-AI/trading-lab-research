@@ -552,9 +552,9 @@ def gap_hunter_view(journal: Path | None = None, state_dir: Path | None = None,
 
 
 def _gap_trials() -> tuple[str, ...]:
-    """Gap Hunter's trials: DEC-0068's two and v2 (HYP-0076, DEC-0086)."""
-    from wt.live.setups_live import GAP_TRIALS, MOM_TRIAL
-    return (*GAP_TRIALS, MOM_TRIAL)
+    """Gap Hunter's trials: DEC-0068's two, v2 (HYP-0076, DEC-0086) and v3 (HYP-0079, DEC-0090)."""
+    from wt.live.setups_live import GAP_TRIALS, MOM_TRIALS
+    return (*GAP_TRIALS, *MOM_TRIALS)
 
 
 # DEC-0078: the journal events the page's timeline shows, and the plan states that hold or wait on shares
