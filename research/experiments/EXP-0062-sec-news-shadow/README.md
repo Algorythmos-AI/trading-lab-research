@@ -1,6 +1,6 @@
 # EXP-0062: SEC filings as Gap Hunter v2's fresh news, in shadow
 
-A counts-only experiment under DEC-0089. For 20 armed sessions, each scan before 09:30 that has no candidate also
+A counts-only experiment under DEC-0089 (ACCEPTED on 2026-12-04). For 20 armed sessions, each scan before 09:30 that has no candidate also
 asks SEC's submissions data whether a news filing landed in rule d's 24 hours, and journals how its answer compares
 with the answer of DEC-0081's store. The frozen configuration is `config.yaml`.
 
