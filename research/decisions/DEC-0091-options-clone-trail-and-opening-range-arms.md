@@ -123,6 +123,27 @@ threshold, seed, window or close date changes.
     are as they are at the acceptance (a hash of those in each row); a change ends the trial with whatever it has.
     Close without a verdict on **2027-09-30** if it has fewer than 30 trades.
 
+### How the arms run in the code (added 2026-12-04, after acceptance, before either arm was switched on)
+
+Writing the arms' code settled cases the points above leave open. No test, threshold, seed, window or close date
+changes, and both arms were off, with no row written, when this was added.
+
+1. **Where the arms are booked.** Point 1's "second `wt.options.shadow.Shadow`" is, in the code, the second book
+   `wt.options.shadow2.Book2` (`trail_next`, beside DEC-0079's `time_mid`) and `wt.options.opening_range.OrBook`
+   (`or_reclaim`'s own trades). Both write to the same shadow file under the runner's second-book guard, one name's
+   rows at a time.
+2. **A restart.** A poll that reads a bid writes no row, so after a restart an open `trail_next` unit's 120-second
+   quote clock (point 11.2) starts again at the restart.
+3. **`or_reclaim`'s bar A** (point 15) is the first bar of the excursion below the range low: the first bar trading
+   below it since the last 2-minute close above it. A bar that trades below and closes back above is such a bar A;
+   as point 15 says, the entry bar is the first close back above in the bars after A, so it is never A itself.
+4. **When `or_reclaim` judges a bar.** Each name's newest finished bar is judged once, only once the pre-market
+   levels are final, as the control judges its own setups. A bar is seen only after it ends, so a bar ending at the
+   close of the clone's entry window (14:30; 11:30 on a half day) is judged at the first poll after it, within one
+   bar; a later bar is not judged.
+5. **`or_reclaim`'s caps** (point 18) count entries taken, pending or filled; an entry that lapses unfilled does not
+   count. The caps are checked before the chain is read.
+
 ## Disclosure
 
 Before writing this record the author read:
@@ -136,6 +157,12 @@ Before writing this record the author read:
 
 Not read: any exit reason, P&L, return, quote, bar or tape of any clone trade for this record; any opening-range
 statistic; any replay of either rule.
+
+**Seen after acceptance (added 2026-12-05, Sydney).** During a read-only host check on 2026-12-05 (Sydney), with
+every arm off and no arm row written, the author saw: the clone's end-of-session line for 2026-12-03 (its trade
+count and the day's result), that session's two trade lines up to the setup name, and the event times of the
+2026-12-04 session (entries, fills, a breakeven, closes), with no exit reason or price. A later record on the clone
+discloses this too.
 
 ## Not changed
 

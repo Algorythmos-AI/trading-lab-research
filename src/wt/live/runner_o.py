@@ -1641,55 +1641,59 @@ class Runner:
         final, as the control's entries do not."""
         ob = self.orbook
         assert ob is not None
-        if not self.pm_final or now > self.ck.last_entry:         # the clone's entry window (a half day ends early)
+        grace = dt.timedelta(minutes=int(self.cfg["bars"]["minutes"]))
+        if not self.pm_final or now > self.ck.last_entry + grace:  # a bar ending at the window's close is seen after it
             return
         late = now.astimezone(NEW_YORK).strftime("%H:%M") >= str(self.cfg["contract"]["late_from"])
-        out: list[dict[str, Any]] = []
         for root, nm in sorted(self.names.items()):
-            two = bars.get(root, [])
+            two = [b for b in bars.get(root, []) if b.end <= self.ck.last_entry]   # the entry bar ends in the window
             if not two:
                 continue
             last = two[-1].end.astimezone(NEW_YORK).strftime("%H:%M")
             if self.or_judged.get(root) == last:
                 continue
             self.or_judged[root] = last
-            sig = opening_range.trigger(two)
-            tape = tapes.get(root)
-            if sig is None or tape is None or tape.atr is None or tape.atr <= 0:
-                continue
-            v = self.or_virtual(sig, root, nm, "", None)
-            if v.vid in ob.seen:
-                continue                                   # a restart sees the same bar again
-            cap = ob.capped(root)
-            if cap is not None:
-                out += ob.signal(v, False, {"entry": sig.entry}, now, refuse=cap)
-                continue
-            try:
-                raw = self.feeds.chain(root, nm.expiry or self.day)
-                quotes = chain.with_model(chain.parse_snapshots(raw), tape.close, now)
-            except Exception:  # noqa: BLE001
-                out += ob.signal(v, False, {"entry": sig.entry}, now, refuse="chain-unavailable")
-                continue
-            atm = min((q for q in quotes if q.contract.side == sig.side and q.iv),
-                      key=lambda q: abs(q.contract.strike - tape.close), default=None)
-            g = setups.gate(sig, tape, tapes.get("SPY"), nm.marks,
-                            session.remaining_move(tape.close, atm.iv if atm else None, now, self.ck),
-                            self.cfg["gates"])
-            event = session.event_block(now, root, self.macro, self.earnings, self.cfg["gates"],
-                                        self.cfg["contract"]["index_names"])
-            if event:
-                g.add("event", False, event)
-            choice = chain.pick(quotes, root, sig.side, nm.expiry or self.day, tape.close, now,
-                                {**self.cfg["contract"], "quote_stale_flat_s": self.cfg["feeds"]["quote_stale_flat_s"]},
-                                nm.oi, self.account_holds, late)
-            g.add("contract", choice.quote is not None, choice.reasons)
-            q = choice.quote
-            limit = None if q is None or q.ask is None else chain.entry_limit(
-                q.ask, float(self.cfg["order"]["entry_buffer_pct"]), float(self.cfg["contract"]["max_ask"]))
-            out += ob.signal(self.or_virtual(sig, root, nm, q.contract.symbol if q is not None else "", limit), g.ok,
-                             {"gates": g.as_json(), "entry": sig.entry, "quoted_ask": None if q is None else q.ask},
-                             now)
-        self.arms2_write(out)
+            self.arms2_write(self.or_judge(now, root, nm, two, tapes, late))   # per name: a later fault drops none
+
+    def or_judge(self, now: dt.datetime, root: str, nm: Name, two: list[regime.Bar],
+                 tapes: Mapping[str, regime.Tape], late: bool) -> list[dict[str, Any]]:
+        """One name's newest bar: the records its signal writes, if it completes one."""
+        ob = self.orbook
+        assert ob is not None
+        sig = opening_range.trigger(two)
+        tape = tapes.get(root)
+        if sig is None or tape is None or tape.atr is None or tape.atr <= 0:
+            return []
+        v = self.or_virtual(sig, root, nm, "", None)
+        if v.vid in ob.seen:
+            return []                                      # a restart sees the same bar again
+        cap = ob.capped(root)
+        if cap is not None:
+            return ob.signal(v, False, {"entry": sig.entry}, now, refuse=cap)
+        try:
+            raw = self.feeds.chain(root, nm.expiry or self.day)
+            quotes = chain.with_model(chain.parse_snapshots(raw), tape.close, now)
+        except Exception:  # noqa: BLE001
+            return ob.signal(v, False, {"entry": sig.entry}, now, refuse="chain-unavailable")
+        atm = min((q for q in quotes if q.contract.side == sig.side and q.iv),
+                  key=lambda q: abs(q.contract.strike - tape.close), default=None)
+        g = setups.gate(sig, tape, tapes.get("SPY"), nm.marks,
+                        session.remaining_move(tape.close, atm.iv if atm else None, now, self.ck),
+                        self.cfg["gates"])
+        event = session.event_block(now, root, self.macro, self.earnings, self.cfg["gates"],
+                                    self.cfg["contract"]["index_names"])
+        if event:
+            g.add("event", False, event)
+        choice = chain.pick(quotes, root, sig.side, nm.expiry or self.day, tape.close, now,
+                            {**self.cfg["contract"], "quote_stale_flat_s": self.cfg["feeds"]["quote_stale_flat_s"]},
+                            nm.oi, self.account_holds, late)
+        g.add("contract", choice.quote is not None, choice.reasons)
+        q = choice.quote
+        limit = None if q is None or q.ask is None else chain.entry_limit(
+            q.ask, float(self.cfg["order"]["entry_buffer_pct"]), float(self.cfg["contract"]["max_ask"]))
+        return ob.signal(self.or_virtual(sig, root, nm, q.contract.symbol if q is not None else "", limit), g.ok,
+                         {"gates": g.as_json(), "entry": sig.entry, "quoted_ask": None if q is None else q.ask},
+                         now)
 
     def or_virtual(self, sig: setups.Signal, root: str, nm: Name, symbol: str, limit: float | None) -> shadow.Virtual:
         """An `or_reclaim` signal as a virtual entry: the control's next mark beyond the entry, and the entry deadline

@@ -380,6 +380,36 @@ def test_a_fault_in_or_reclaim_is_written_and_costs_the_control_nothing(tmp_path
     assert faults == {"book2:or-signals", "book2:step"}
 
 
+def test_a_fault_on_a_later_name_keeps_the_rows_of_the_names_judged_before_it(tmp_path, monkeypatch):
+    seen: list[str] = []
+
+    def first_then_fault(bars: Any) -> setups.Signal | None:
+        if not bars or bars[-1].end.strftime("%H:%M") != "10:30":
+            return None
+        seen.append("x")
+        if len(seen) == 1:
+            return setups.Signal(orr.SETUP, "call", setups.Mark("ORL", 580.0), bars[-1].c, 579.0, "10:30")
+        raise RuntimeError("second name")
+    monkeypatch.setattr(orr, "trigger", first_then_fault)
+    on = tra.session_run(tmp_path / "on", monkeypatch, ON3, names=("QQQ", "SPY"))
+    assert len(seen) >= 2                                                      # two names judged at 10:30
+    assert [x for x in on["shadow"] if x.get("arm") == orr.ARM and x.get("signal_bar") == "10:30"]
+    assert "book2:or-signals" in {x["arm"] for x in on["shadow"] if x["event"] == "fault"}
+
+
+def test_a_bar_ending_at_1430_is_judged_at_the_poll_after_it_and_a_later_one_is_not(tmp_path, monkeypatch):
+    r = tra.session_run(tmp_path / "on", monkeypatch, ON3, names=("QQQ", "SPY"))["r"]
+    judged: list[str] = []
+    monkeypatch.setattr(orr, "trigger", lambda bars: judged.append(bars[-1].end.strftime("%H:%M")))
+    r.pm_final, r.or_judged = True, {}
+    assert r.ck.last_entry == at("14:30")
+    r.arms2_signals(at("14:30", 30), {"SPY": [two_min("14:30", 582.0)]}, {})        # point 15: "at or before 14:30"
+    r.arms2_signals(at("14:32", 30), {"SPY": [two_min("14:30", 582.0), two_min("14:32", 582.0)]}, {})
+    r.arms2_signals(at("14:32", 0), {"QQQ": [two_min("14:30", 500.0), two_min("14:32", 500.0)]}, {})  # first seen late
+    r.arms2_signals(at("14:33", 0), {"SPY": [two_min("14:30", 582.0)], "QQQ": [two_min("14:30", 500.0)]}, {})
+    assert judged == ["14:30", "14:30"]                                         # SPY at 14:30:30, QQQ at 14:32:00
+
+
 # ---------------------------------------------------------------- the verdicts
 def sessions(n: int) -> list[str]:
     d, out = dt.date(2027, 1, 4), []
