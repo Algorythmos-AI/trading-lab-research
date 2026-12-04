@@ -16,7 +16,12 @@ source: the mom_scan, signal_blocked, entry_placed, entry_not_placed, entry_fill
 start: the first session the release carrying DEC-0090's switch-on runs on the host
 span: 10 sessions from the start in which HYP-0079 is armed (a session not armed is not counted)
 read: once, after the span; earlier session checks report counts only and set no flag
-measures:                           # sums over the span; split before 09:30 and from 09:30 by the row's signal_t
+measures:                           # sums over the span; split before 09:30 and from 09:30 (time_split below)
+  time_split: >
+    by the signal's minute, never by a row's own time. mom_scan rows by their minute; signal_blocked, entry_placed
+    and entry_not_placed rows by their signal_t; entry_filled and entry_cancelled rows by the signal_t of the
+    entry_placed row with the same trade_id. An entry_filled or entry_cancelled row with no such entry_placed row is
+    counted apart as unjoined, in neither half
   funnel:
     - candidate minutes (mom_scan rows with a qualifying name)
     - signals blocked, by blocker code (one row a reason, as the runner journals them)
