@@ -1530,9 +1530,11 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         except Exception as e:  # noqa: BLE001 — unread news fails every name's buyout rule as unknown
             if not news_down[0]:
                 news_down[0] = True
+                waits = not mom or mrules.news_gate
                 log("news_unreadable", day=day, error=e.__class__.__name__, arming=arming,
-                    action="entries wait; read again each minute")
-                if role != "shadow":
+                    action=("entries wait; read again each minute" if waits
+                            else "entries stay on; each name's buyout rule fails closed while unread"))
+                if role != "shadow" and waits:
                     pager.fire(f"paper-s:news-down:{day.isoformat()}", "Gap Hunter v2: news unreadable, entries wait",
                                "The news source could not be read, so every name would fail its buyout rule. New "
                                "entries wait and the news is read again each minute until 10:00; exits are managed "
@@ -1681,9 +1683,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
 
     def gates(now: dt.datetime) -> list[str]:
         out = [f"entries_off:{r}" for r in off]
-        if news_down[0]:
-            out.append("news_unreadable")
-        if kill_on:
+        if news_down[0] and (not mom or mrules.news_gate):   # V3 (HYP-0079): news is a size factor, so the session
+            out.append("news_unreadable")                    # probe never blocks; each name's buyout rule still fails
+        if kill_on:                                          # closed as `buyout_unknown` when its news is unread
             out.append("kill_file")
         if va.latched:
             out.append(f"latched:{va.latch_reason}")

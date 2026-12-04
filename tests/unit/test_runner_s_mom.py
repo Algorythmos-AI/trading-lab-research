@@ -763,3 +763,26 @@ def test_v3_enters_with_no_news_at_half_size_and_journals_v2_beside_it(v3):
     pre = [r for r in scans if r["minute"] < "09:30"]
     assert pre and all(r["notes"]["v2_qualifying"] == 0 for r in pre)  # before the open V2 fails it on news
     flat_and_watched(b, rows)
+
+
+def test_v3_a_failing_session_news_probe_never_blocks_entries(v3, monkeypatch):
+    # The session probe (through with_deadline) never answers; the scanner's own per-name reads do. V2 would wait on
+    # `news_unreadable` all morning; V3 trades on, since news is a size factor and each name's buyout rule still
+    # reads its own news (an unread name fails closed as `buyout_unknown`).
+    real = runner_s.with_deadline
+
+    def probe_down(fn, *a, **kw):
+        if getattr(fn, "__name__", "") == "news":
+            raise ConnectionError("news")
+        return real(fn, *a, **kw)
+    monkeypatch.setattr(runner_s, "with_deadline", probe_down)
+    after = [(5.80, 6.05, 5.90, 6.02, 80_000), (6.02, 6.15, 6.00, 6.12, 60_000), (6.12, 6.14, 5.95, 5.97, 60_000)]
+    sink = Sink()
+    b = run_with(tape_of({"ABC": m1_day(after)}), alerts=sink)
+    rows = journal(v3)
+    down = one(rows, "news_unreadable")
+    assert down["arming"] is True and down["action"].startswith("entries stay on")
+    assert not events(rows, "news_readable")                          # the flag is never cleared, and need not be
+    placed = one(rows, "entry_placed")
+    assert placed["trial"] == "HYP-0079" and b.orders
+    assert f"paper-s:news-down:{DAY.isoformat()}" not in [k for k, _, _ in sink.sent]

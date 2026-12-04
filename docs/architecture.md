@@ -79,7 +79,7 @@ security model are in [dashboard/README.md](../dashboard/README.md).
 | `core` | Shared types, the New York clock, config and `.env` loading, the paper-only lock (`safety.py`), client order ids, hash-chained ledgers, the desks list | nothing |
 | `data` | Alpaca market data and its parquet cache, corporate actions, EDGAR, the universe, the feed guard (`feeds.py`) | core |
 | `signals` | Causal indicators, bar alignment, patterns, the frozen research setups | core, backtest, scanner |
-| `scanner` | Pre-market features, the pool, frozen ranking, Gap Hunter's selection and Gap Hunter v2's minute scan rules (`momentum.py`) | core, data, ops, signals |
+| `scanner` | Pre-market features, the pool, frozen ranking, Gap Hunter's selection and Gap Hunter's minute scan rules (`momentum.py`: one `Rules` set per trial, v2 for HYP-0076 and v3 for HYP-0079, picked by `S.switched_on`) | core, data, ops, signals |
 | `backtest` | The one-minute simulator, management policies, portfolio, stats and the deflated Sharpe ratio | core, data, ops, signals |
 | `risk` | The pre-trade guard (`pretrade.py`), the options guard, virtual accounts and latches, stop rules | core, analytics, backtest |
 | `brokers` | The broker interface; Alpaca paper adapters (`paper=True`), a read-only reader, sim, shadow and cancel-only brokers | core |
