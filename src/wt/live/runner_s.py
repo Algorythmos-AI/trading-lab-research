@@ -1213,7 +1213,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         stop0 = p.initial_stop if isinstance(p, MultiPlan) else p.stop
         px = px if px is not None else p.stop
         entry = p.avg_entry or 0.0
-        own = ((trial if mom else sl.MOM_TRIAL) if isinstance(p, MomPlan) else
+        # a Gap Hunter plan closes under the trial it entered with (wt["trial"]), so a plan carried across a switch-on
+        # never counts toward the new trial's stop rule; plans from before the key fall back as before
+        own = (str(p.wt.get("trial") or (trial if mom else sl.MOM_TRIAL)) if isinstance(p, MomPlan) else
                ((trial if gap else sl.GAP_TRIAL) if isinstance(p, GapPlan) else sl.TRIAL)) if p.origin == "entry" else None
         more: dict[str, Any] = {}
         if isinstance(p, GapPlan):
@@ -2574,7 +2576,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                     signal_t=minute.isoformat(),
                     expires=(pd.Timestamp(now) + pd.Timedelta(seconds=sl.ENTRY_LIFE_S)).isoformat(),
                     spread=round(float(q[1]) - float(q[0]), 4), rank=c.rank, size=factor,
-                    wt={"ask0": float(q[1])})
+                    wt={"ask0": float(q[1]), "trial": trial})   # the trial it entered under, kept across a switch
         made.append(p)
         store.save(p)
         plan = p                                              # in play before it is sent (see gap_place)
