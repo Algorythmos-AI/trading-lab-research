@@ -1,0 +1,13 @@
+id: HYP-0081
+trial: "OC-OR-RECLAIM"
+family: O                       # options desk (DEC-0028); counted in family O by DEC-0091 (54 once accepted)
+status: pre-registered          # DEC-0091 (PROPOSED 2026-12-04). NOT blind: see DEC-0091 "Disclosure"; forward only, no earlier session counts
+arm: shadow                     # virtual trades in the runner's second shadow book: never an order
+statement: "Buying one same-day or nearest-expiry call after a sweep below the opening range low (the low of the finished 2-minute bars ending at or before 09:36) and a 2-minute close back inside the range within 6 bars, or a put on the mirror at the range high, entered on that close between 10:00 and 14:30 and passing every gate of setups.gate with the range edge as the level, the event blocks and the contract filters, has positive return on premium after fees. Virtual only: the entry is filled at the ask of the first quote after the signal if within the clone's entry limit before the end of the next 2-minute bar, otherwise counted unfilled. Exits are the control's, priced at the bid, after $0.03 a contract each way."
+rule: or_reclaim                # DEC-0091 points 14 to 18; a new module wt.options.opening_range, read only by the second shadow book
+frozen: {range_bars: "2-minute SIP bars ending at or before 09:36", range_fixed_at: "09:36", sweep: bar_trades_beyond_range_edge, reclaim_within_bars: 6, entry: first_close_back_inside_range, entry_window: ["10:00", "14:30"], invalidation: sweep_extreme, gates: setups.gate_unchanged, exits: control, max_open: 1, max_entries_per_session: 2, max_entries_per_name: 1, fee_per_contract_each_way: 0.03, measure: mean_return_on_premium, interval: [2.5, 97.5], resample_unit: session, resamples: 10000, seed: 20261292, too_few: {trades: 30, sessions: 20}, window_ends_if_changed: [exits, order, gates, contract, bars, levels]}
+config: config/options_clone.yaml
+evidence: {decision: DEC-0091, experiments: [EXP-0064-options-clone-trail-and-opening-range], study: "research/external/desi-trade R08, R34"}
+since: "the first session the arm books on the host after DEC-0091 is accepted and its switch is on; never backfilled. Ends early, with whatever it has, if the control's exits, order, gates, contract, bars or levels section changes"
+close_without_verdict: "2027-09-30"
+falsified_if: "With at least 30 trades (filled, virtual) and 20 sessions: the lower end of the 95% bootstrap range of mean return on premium after fees, resampled by session, is at or below 0, or the mean is at or below 0 in either half of the trades taken in order. Fewer than 30 trades by 2027-09-30 closes the trial with no verdict. A pass places no order: trading the setup needs its own record and new trials."

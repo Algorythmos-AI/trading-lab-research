@@ -1,0 +1,33 @@
+# EXP-0064: two shadow arms on the options clone (DEC-0091): a trailed runner past the clone's exit, and the
+# opening-range reclaim. Forward only: virtual trades in the runner's second shadow book, never an order.
+# Frozen with DEC-0091; a changed value is a new experiment.
+experiment: EXP-0064
+status: proposed                # DEC-0091 PROPOSED 2026-12-04; registered on its acceptance; no results file until the reports
+decision: DEC-0091
+hypotheses: [HYP-0080, HYP-0081]
+trials: 2                       # family O: 52 in force after DEC-0079, 54 once DEC-0091 is accepted; the global count stays at 87
+question: >
+  Does holding the clone's winning trades past its exit on a 2-minute EMA9 trail beat its real exit, and does a
+  reclaim of the opening range, on the clone's own gates, contracts and exits, have positive return on premium?
+driver: python -m wt.live.runner_o            # job paper-o; the arms are booked by the runner's second shadow book
+control: the clone's trials in force under config/options_clone.yaml (EXP-0050, DEC-0064), unchanged
+inputs:
+  quotes: the runner's own option quotes at each poll (OPRA, about every 10 seconds), as the control's exits read them
+  bars: the runner's own 2-minute SIP stock bars and tapes
+  shadow: var/options/shadow/<session>.jsonl   # PRIVATE; the arms' virtual trades
+switches: "research_arms.shadow2.trail_next.enabled and research_arms.shadow2.or_reclaim.enabled, off by default, added by the code pull request; turned on by the owner"
+first_session: the first session each arm books on the host after DEC-0091 is accepted and its switch is on
+window_ends_if_changed:
+  HYP-0080: [exits, order]
+  HYP-0081: [exits, order, gates, contract, bars, levels]
+measures:
+  HYP-0080: mean paired difference per unit (variant minus control, return on premium after fees), 95% bootstrap interval, sessions resampled, seed 20261291
+  HYP-0081: mean return on premium after fees of the filled virtual trades, 95% bootstrap interval, sessions resampled, seed 20261292
+  counted_not_tested:
+    - sessions booked; control trades; units (trail armed) and the split's reason
+    - opening-range signals, refusals by gate, unfilled entries
+    - each arm's exit reasons
+before_the_report: counts only; no difference, P&L or return of either arm is read or shown
+close_without_verdict: "2027-09-30"
+reports:
+  never: [a setup's source, a headline, prose from research/specs or research/external]   # AGENTS.md data classes; trials are named by id
