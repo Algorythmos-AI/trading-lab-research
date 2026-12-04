@@ -25,7 +25,7 @@ import json
 import threading
 import time
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -225,6 +225,12 @@ MOM_SEED_MAX = 390                   # closes kept for the seed
 MOM_LEADER_TRIES = 5                 # context reads a minute to put the leader on the split basis
 SEC_SUBMISSIONS = "https://data.sec.gov/submissions/"
 SEC_UA = {"User-Agent": "wt-research personal-trading-research-bot"}
+# DEC-0089 (shadow only): an SEC filing as the news of DEC-0088 rule d, journaled beside the store's answer. It decides
+# nothing: the rule still reads DEC-0081's store. The forms are frozen by the record.
+SEC_NEWS_FORMS = frozenset({"8-K", "6-K", "425", "SC TO-T", "SC TO-C", "SC14D9C", "424B1", "424B4", "424B5"})
+MOM_SHADOW_READS = 10                # SEC reads a minute at most, for the shadow
+MOM_SHADOW_TTL_S = 60.0              # a CIK's submissions are read again after this long
+MOM_SHADOW_BUDGET_S = 5.0            # the shadow's own time at one scan; past it the rest are skipped
 
 
 @dataclass(frozen=True)
@@ -407,6 +413,26 @@ def offering_recent(filings: Any, since: pd.Timestamp, until: pd.Timestamp) -> b
     return False
 
 
+def sec_news_recent(filings: Any, since: pd.Timestamp, until: pd.Timestamp) -> bool | None:
+    """DEC-0089: was a form of SEC_NEWS_FORMS accepted in [since, until]? From an SEC submissions JSON's recent block;
+    None when the block cannot be read."""
+    try:
+        recent = filings["filings"]["recent"]
+        forms, times = list(recent["form"]), list(recent["acceptanceDateTime"])
+    except (KeyError, TypeError):
+        return None
+    for f, a in zip(forms, times, strict=False):
+        if f in SEC_NEWS_FORMS:
+            try:
+                t = pd.Timestamp(a)
+                t = t.tz_localize("UTC") if t.tzinfo is None else t
+            except (TypeError, ValueError):
+                continue
+            if since <= t <= until:
+                return True
+    return False
+
+
 def sec_get(cik: int) -> Any:
     """The SEC submissions JSON of one CIK, or None. One try, short timeouts: a live scan never waits on backoff, and
     inside a caller's deadline (`alpaca.call_deadline`) the timeouts are cut to the time left."""
@@ -491,6 +517,10 @@ class MomScanner:
     lock: Any = field(default_factory=threading.Lock)
     bars_lock: Any = field(default_factory=threading.Lock)     # the bar cache: refreshed from two threads
     sec_cache: dict[int, Any] = field(default_factory=dict)     # CIK -> submissions JSON, read once a session
+    news_shadow: bool = False            # DEC-0089: journal the SEC reading of rule d beside the store's (live runner)
+    shadow_pool: Any = None              # one worker for the shadow's SEC reads (made on first use)
+    shadow_job: Any = None               # its read in flight, if any
+    sec_live: dict[int, tuple[float, Any]] = field(default_factory=dict)   # CIK -> (monotonic read time, JSON)
     dropped: list[str] = field(default_factory=list)            # names the last scan's deadline cut short
     end: float | None = None                                    # the running scan's own deadline (time.monotonic)
 
@@ -728,4 +758,91 @@ class MomScanner:
             self._context([lead])
             readings[lead] = reading(lead)
         readings_ = [readings[s] for s in syms]
-        return mom.scan(readings_), snaps
+        return self.with_news_shadow(mom.scan(readings_), readings, fresh, now), snaps
+
+    def with_news_shadow(self, res: Any, readings: Mapping[str, Any], fresh: Mapping[str, bool | None],
+                         now: dt.datetime) -> Any:
+        """The scan with DEC-0089's counts merged into its notes (unchanged when the shadow is off). A failure of the
+        shadow is one `news_shadow_error` count: a measurement never fails the live scan."""
+        if not self.news_shadow:
+            return res
+        try:
+            extra = self.news_shadow_notes(res, readings, fresh, now)
+        except Exception:  # noqa: BLE001
+            extra = {"news_shadow_error": 1}
+        return replace(res, notes=dict(sorted({**res.notes, **extra}.items()))) if extra else res
+
+    def _shadow_read(self, cik: int, stop: float) -> tuple[bool, Any]:
+        """(finished, the SEC JSON or None) for one shadow read, waited for until `stop` (time.monotonic) at most.
+        Requests' read timeout bounds silence, not a slow body, so the read runs on the shadow's own single worker and
+        the scan stops waiting at `stop`. A read still running from before means no new one (not finished)."""
+        import concurrent.futures as cf
+
+        from wt.data.alpaca import call_deadline
+        if self.shadow_job is not None and not self.shadow_job.done():
+            return False, None
+        if self.shadow_pool is None:
+            self.shadow_pool = cf.ThreadPoolExecutor(1, thread_name_prefix="sec-shadow")
+
+        def run() -> Any:
+            with call_deadline(stop):                    # its connect and read timeouts are cut to the time left
+                return self.sec(cik)
+        self.shadow_job = self.shadow_pool.submit(run)
+        try:
+            return True, self.shadow_job.result(timeout=max(stop - time.monotonic(), 0.0))
+        except cf.TimeoutError:
+            return False, None
+
+    def news_shadow_notes(self, res: Any, readings: Mapping[str, Any], fresh: Mapping[str, bool | None],
+                          now: dt.datetime) -> dict[str, int]:
+        """DEC-0089's counts for one scan before 09:30: for each name whose news was read from the store (`fresh`),
+        did an SEC filing of SEC_NEWS_FORMS land in the same 24 hours? Counts only, merged into the scan's notes; the
+        rule's answer is untouched. Read only at a scan with no candidate (an entry never waits on it), at most
+        MOM_SHADOW_READS SEC reads within MOM_SHADOW_BUDGET_S and the scan's deadline; the names left are skipped.
+        `news_sole`: names whose only failing code is `news`; `news_sole_sec`: of those, the ones SEC says are fresh."""
+        from wt.scanner import momentum as mom
+        if minute_of_day(now) >= mom.NEWS_UNTIL_MIN or not fresh:
+            return {}
+        out: dict[str, int] = {}
+
+        def add(k: str, n: int = 1) -> None:
+            out[k] = out.get(k, 0) + n
+        sole = {s for s in fresh if s in readings and mom.failures(readings[s]) == ["news"]}
+        if sole:
+            add("news_sole", len(sole))
+        if res.candidates:
+            add("news_shadow_skipped", len(fresh))
+            return out
+        until = pd.Timestamp(now)
+        until = until.tz_localize("UTC") if until.tzinfo is None else until
+        since = until - pd.Timedelta(hours=mom.NEWS_HOURS)
+        t0, reads = time.monotonic(), 0
+        for s in sorted(fresh, key=lambda x: (x not in sole, x)):        # the names news alone holds back first
+            cik = self.cik_of(s) if self.cik_of is not None else None
+            sec: bool | None = None
+            if cik is not None:
+                got = self.sec_live.get(cik)
+                if got is None or time.monotonic() - got[0] >= MOM_SHADOW_TTL_S:
+                    if reads >= MOM_SHADOW_READS or self.late() or time.monotonic() - t0 >= MOM_SHADOW_BUDGET_S:
+                        add("news_shadow_skipped")
+                        continue
+                    reads += 1
+                    stop = t0 + MOM_SHADOW_BUDGET_S if self.end is None else min(t0 + MOM_SHADOW_BUDGET_S, self.end)
+                    ok, js = self._shadow_read(cik, stop)
+                    if not ok:                           # still reading at the budget: the rest are skipped
+                        add("news_shadow_skipped")
+                        reads = MOM_SHADOW_READS
+                        continue
+                    got = (time.monotonic(), js) if js is not None else None
+                    if got is not None:
+                        self.sec_live[cik] = got
+                sec = sec_news_recent(got[1], since, until) if got is not None else None
+            store = fresh[s]
+            if sec is None or store is None:
+                add("news_shadow_unknown")
+            else:
+                add("news_shadow_" + {(True, True): "both", (True, False): "sec_only", (False, True): "store_only",
+                                      (False, False): "neither"}[(sec, store)])
+            if s in sole and sec:
+                add("news_sole_sec")
+        return out
