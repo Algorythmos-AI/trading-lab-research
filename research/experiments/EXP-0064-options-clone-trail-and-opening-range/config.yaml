@@ -2,10 +2,10 @@
 # opening-range reclaim. Forward only: virtual trades in the runner's second shadow book, never an order.
 # Frozen with DEC-0091; a changed value is a new experiment.
 experiment: EXP-0064
-status: proposed                # DEC-0091 PROPOSED 2026-12-04; registered on its acceptance; no results file until the reports
+status: registered              # DEC-0091 ACCEPTED 2026-12-04 (proposed the same day); no results file until the reports
 decision: DEC-0091
 hypotheses: [HYP-0080, HYP-0081]
-trials: 2                       # family O: 52 in force after DEC-0079, 54 once DEC-0091 is accepted; the global count stays at 87
+trials: 2                       # family O: 52 -> 54 on DEC-0091's acceptance; the global count stays at 87
 question: >
   Does holding the clone's winning trades past its exit on a 2-minute EMA9 trail beat its real exit, and does a
   reclaim of the opening range, on the clone's own gates, contracts and exits, have positive return on premium?

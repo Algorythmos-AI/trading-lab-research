@@ -1,7 +1,7 @@
 id: HYP-0081
 trial: "OC-OR-RECLAIM"
-family: O                       # options desk (DEC-0028); counted in family O by DEC-0091 (54 once accepted)
-status: pre-registered          # DEC-0091 (PROPOSED 2026-12-04). NOT blind: see DEC-0091 "Disclosure"; forward only, no earlier session counts
+family: O                       # options desk (DEC-0028); counted in family O by DEC-0091 (54)
+status: pre-registered          # DEC-0091 (ACCEPTED 2026-12-04; proposed the same day). NOT blind: see DEC-0091 "Disclosure"; forward only, no earlier session counts
 arm: shadow                     # virtual trades in the runner's second shadow book: never an order
 statement: "Buying one same-day or nearest-expiry call after a sweep below the opening range low (the low of the finished 2-minute bars ending at or before 09:36) and a 2-minute close back above the range low within 6 bars (the low side only; the range high is not a trigger), entered on that close between 10:00 and 14:30 and passing every gate of setups.gate with the range low as the level, the event blocks and the contract filters, has positive return on premium after fees. Virtual only: the entry is filled at the ask of the first quote after the signal if within the clone's entry limit before the end of the next 2-minute bar, otherwise counted unfilled. Exits are the control's, priced at the bid, after $0.03 a contract each way."
 rule: or_reclaim                # DEC-0091 points 14 to 18; a new module wt.options.opening_range, read only by the second shadow book

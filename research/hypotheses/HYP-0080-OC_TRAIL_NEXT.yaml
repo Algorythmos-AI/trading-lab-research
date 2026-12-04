@@ -1,11 +1,11 @@
 id: HYP-0080
 trial: "OC-TRAIL-NEXT"
-family: O                       # options desk (DEC-0028); counted in family O by DEC-0091 (54 once accepted)
-status: pre-registered          # DEC-0091 (PROPOSED 2026-12-04). NOT blind: see DEC-0091 "Disclosure"; forward only, no earlier session counts
+family: O                       # options desk (DEC-0028); counted in family O by DEC-0091 (54)
+status: pre-registered          # DEC-0091 (ACCEPTED 2026-12-04; proposed the same day). NOT blind: see DEC-0091 "Disclosure"; forward only, no earlier session counts
 arm: shadow                     # a virtual second contract in the runner's second shadow book: never an order
 statement: "On the options clone's trades that the control closes at its 50% target or at the next mark, a virtual second contract bought at the same fill, which follows the control exactly until that exit decision and then trails, leaving only on a finished 2-minute stock close through the 2-minute EMA9 against the trade, on reaching the following mark, or at 15:10, has a higher return on premium after fees than the real contract. Virtual only: never an order."
 rule: trail_next                # DEC-0091 points 8 to 11; both setups (retest and rejection), pooled
-frozen: {same_contract_and_fill: true, before_split: close_with_control_at_control_price, split: "control's first exit decision with reason target or next-level", after_split_exits: [flatten, kill_or_blind_120s_or_stock_stalled, close_through_ema9_2min, following_mark, control_next_mark_if_split_on_target_first], fee_per_contract_each_way: 0.03, unit: trade_with_trail_armed, measure: mean_paired_difference_return_on_premium, interval: [2.5, 97.5], resample_unit: session, resamples: 10000, seed: 20261291, too_few: {trades: 30, sessions: 20}, window_ends_if_changed: [exits, order]}
+frozen: {same_contract_and_fill: true, before_split: close_with_control_at_control_price, split: "the control's first close event (its first exit decision, else a resting target's fill), if its reason is target or next-level (DEC-0091 dated note)", after_split_control_decisions: ignored, after_split_exits: [flatten, kill_or_blind_120s_or_stock_stalled, close_through_ema9_2min, following_mark, control_next_mark_if_split_on_target_first], fee_per_contract_each_way: 0.03, unit: trade_with_trail_armed, measure: mean_paired_difference_return_on_premium, interval: [2.5, 97.5], resample_unit: session, resamples: 10000, seed: 20261291, too_few: {trades: 30, sessions: 20}, window_ends_if_changed: [exits, order]}
 config: config/options_clone.yaml
 evidence: {decision: DEC-0091, experiments: [EXP-0064-options-clone-trail-and-opening-range], base: [HYP-0029, HYP-0030], study: "research/external/desi-trade R19"}
 since: "the first session the arm books on the host after DEC-0091 is accepted and its switch is on; never backfilled. Ends early, with whatever it has, if the control's exits or order section of config/options_clone.yaml changes"
