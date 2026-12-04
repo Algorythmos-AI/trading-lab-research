@@ -1646,10 +1646,8 @@ class Runner:
             return
         late = now.astimezone(NEW_YORK).strftime("%H:%M") >= str(self.cfg["contract"]["late_from"])
         for root, nm in sorted(self.names.items()):
-            two = bars.get(root, [])
+            two = [b for b in bars.get(root, []) if b.end <= self.ck.last_entry]   # the entry bar ends in the window
             if not two:
-                continue
-            if two[-1].end > self.ck.last_entry:               # the entry bar ends in the clone's entry window
                 continue
             last = two[-1].end.astimezone(NEW_YORK).strftime("%H:%M")
             if self.or_judged.get(root) == last:
