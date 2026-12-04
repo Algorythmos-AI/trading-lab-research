@@ -1,7 +1,7 @@
 id: HYP-0073
 trial: "OC-TIME-MID"
-family: O                       # options desk (DEC-0028); counted in family O by DEC-0079 (52 once accepted)
-status: pre-registered          # DEC-0079 (PROPOSED 2026-11-25). NOT blind: written after the clone's time-stop exits were seen (DEC-0079 "Disclosure"); forward only, no earlier session counts
+family: O                       # options desk (DEC-0028); counted in family O by DEC-0079 (52)
+status: pre-registered          # DEC-0079 (ACCEPTED 2026-12-04; proposed 2026-11-25). NOT blind: written after the clone's time-stop exits were seen (DEC-0079 "Disclosure"); forward only, no earlier session counts
 arm: shadow                     # a virtual contract in wt.options.shadow on the runner's own quotes: never an order
 statement: "On the options clone's trades closed by the 5-minute time stop at a poll where the quote's midpoint was above the fill, a virtual second contract bought at the same fill and managed by the control's exits, except that the time stop fires only when, five minutes or more after the fill, the quote's midpoint ((bid + ask) / 2) is at or below the fill, has a higher return on premium after fees than the real contract. Every exit of the virtual contract is priced at the bid of the quote the runner read at the poll it fired on; a safety exit of the control closes it with the control at the control's price. Virtual only: never an order."
 rule: time_mid                  # DEC-0079 "Decision" points 1 to 3; both setups (retest and rejection), pooled
