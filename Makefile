@@ -30,6 +30,8 @@ TYPED_MODULES := src/wt/scanner/momentum.py src/wt/research/b_audit.py src/wt/re
                  src/wt/options/dryrun.py src/wt/options/variants.py src/wt/options/exp0037.py \
                  src/wt/options/pipeline_check.py src/wt/research/external_posts.py \
                  src/wt/options/shadow.py src/wt/options/arms_verdict.py src/wt/options/shadow2.py src/wt/options/time_mid_verdict.py \
+                 src/wt/options/trail_next.py src/wt/options/opening_range.py src/wt/options/trail_next_verdict.py \
+                 src/wt/options/or_reclaim_verdict.py \
                  src/wt/owner/positions.py src/wt/data/feeds.py src/wt/ops/keys_check.py \
                  src/wt/options/select.py src/wt/options/select_stage2.py src/wt/options/select_fetch.py \
                  src/wt/options/radar_candidates.py src/wt/options/universe.py src/wt/options/radar_select.py \

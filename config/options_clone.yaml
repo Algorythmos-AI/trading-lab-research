@@ -157,3 +157,7 @@ research_arms:
   shadow2:
     time_mid:                   # HYP-0073 (EXP-0055): the 5-minute time stop judged at the quote's midpoint
       enabled: false
+    trail_next:                 # HYP-0080 (EXP-0064, DEC-0091): past the control's profit exit, trail on the 2-minute EMA9
+      enabled: false
+    or_reclaim:                 # HYP-0081 (EXP-0064, DEC-0091): a reclaim of the opening range's low, calls only
+      enabled: false

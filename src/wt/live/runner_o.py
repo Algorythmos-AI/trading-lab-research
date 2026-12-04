@@ -40,7 +40,8 @@ from wt.oms.options import OptionPlan, OptionsOMS, PlanStore, book
 from wt.ops import hc, locks
 from wt.ops import alerts as pg
 from wt.ops.alerts import Alerts, Pager
-from wt.options import chain, clone_names, clone_site, regime, session, setups, shadow, shadow2
+from wt.options import chain, clone_names, clone_site, opening_range, regime, session, setups, shadow, shadow2
+from wt.options import trail_next as tn
 from wt.options import levels as lv
 from wt.options.intraday import daily_raw
 from wt.options.regime import NEW_YORK
@@ -244,6 +245,15 @@ def exits_order_hash(cfg: Mapping[str, Any]) -> str:
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
+def or_window_hash(cfg: Mapping[str, Any]) -> str:
+    """A hash of the control's `exits`, `order`, `gates`, `contract`, `bars` and `levels` sections: the window key of
+    DEC-0091's `or_reclaim` (point 20)."""
+    import hashlib
+    keys = ("exits", "order", "gates", "contract", "bars", "levels")
+    body = json.dumps({k: cfg.get(k) for k in keys}, sort_keys=True, default=str)
+    return hashlib.sha256(body.encode()).hexdigest()[:16]
+
+
 def control_config_hash(cfg: Mapping[str, Any]) -> str:
     """A hash of the control's configuration: config/options_clone.yaml as loaded, without the `research_arms`
     block, so that turning the arms on is not a change of EXP-0029's config and any other change is."""
@@ -341,6 +351,8 @@ class Runner:
         self.quote_bid: dict[str, tuple[float, float, dt.datetime, float | None]] = {}
         self.arms_setup()
         self.book2: shadow2.Book2 | None = None
+        self.orbook: opening_range.OrBook | None = None
+        self.or_judged: dict[str, str] = {}             # or_reclaim: each name's last bar judged (HH:MM)
         self.stamp2: dict[str, str] = {}
         self.arms2_setup()
 
@@ -754,7 +766,7 @@ class Runner:
         if self.shadow is not None:                      # last: the control has managed and entered for this poll
             self.arms_guard("step", self.arms_step, now, bars, tapes)
         if self.book2 is not None:                       # the second book (DEC-0079), after the control and the first
-            self.arms2_guard("step", self.arms2_step, now, bars, tapes)
+            self.arms2_guard("step", self.arms2_step, now, bars, tapes, stalled)
 
     def critical(self, why: str) -> None:
         if not self.paged_critical:
@@ -1509,18 +1521,21 @@ class Runner:
     def arms2_setup(self) -> None:
         """The second book, or none: a block that cannot be read is a fault in the shadow file, never a stopped
         runner. Nothing is written when no arm is switched on."""
-        self.book2, self.stamp2 = None, {}
+        self.book2, self.orbook, self.stamp2 = None, None, {}
         ra = self.cfg.get("research_arms")
         block = ra.get("shadow2") if isinstance(ra, Mapping) else None
         try:
             arms = shadow2.arms_on(block)
-            if not arms:
+            own = shadow2.arms_on(block, (opening_range.ARM,))
+            if not arms and not own:
                 return
             self.stamp2 = {"release": release_commit(), "config": control_config_hash(self.cfg),
-                           "exits_order": exits_order_hash(self.cfg)}
+                           "exits_order": exits_order_hash(self.cfg), "or_window": or_window_hash(self.cfg)}
+            if own:
+                self.orbook = opening_range.OrBook(self.session, self.cfg["exits"], self.fee, self.ck.flatten)
             self.book2 = shadow2.Book2(self.session, arms, self.cfg["exits"], self.fee, self.ck.flatten)
         except Exception as e:  # noqa: BLE001
-            self.book2 = None
+            self.book2, self.orbook = None, None
             try:
                 self.arms2_write([{"ts": self.now().isoformat(), "event": "fault", "arm": "book2:setup",
                                    "error": f"{e.__class__.__name__}: {str(e)[:120]}"}], force=True)
@@ -1528,8 +1543,9 @@ class Runner:
                 pass
 
     def arms2_write(self, records: Sequence[Mapping[str, Any]], force: bool = False) -> None:
-        """Append to the shadow file, each record stamped with the release, the control's config hash and the hash of
-        its `exits` and `order` sections (DEC-0079 point 6 and dated note rule 6)."""
+        """Append to the shadow file, each record stamped with the release, the control's config hash, the hash of its
+        `exits` and `order` sections (DEC-0079 point 6 and dated note rule 6; DEC-0091 point 13) and `or_reclaim`'s
+        window hash (DEC-0091 point 20)."""
         if not records or not (self.book2 is not None or force):
             return
         p = self.arms_path()
@@ -1549,7 +1565,9 @@ class Runner:
                     rows.append(json.loads(line))
                 except ValueError:
                     continue
-            self.book2.restore(rows)
+            self.book2.restore(rows, self.now())
+            if self.orbook is not None:
+                self.orbook.restore(rows)
         out: list[dict[str, Any]] = []
         for p in self.plans:
             if p.state in ("closed", "unresolved"):
@@ -1558,8 +1576,11 @@ class Runner:
 
     def arms2_fill(self, p: OptionPlan) -> None:
         assert self.book2 is not None and p.fill is not None
+        following = None
+        if "trail_next" in self.book2.enabled and p.root in self.names:
+            following = tn.following_mark(p.side, p.next_level, [(m.name, m.price) for m in self.names[p.root].marks])
         self.arms2_write(self.book2.on_fill(p.trade_id, p.root, p.symbol, p.side, p.setup, p.invalidation,
-                                            p.next_level, p.fill, p.filled_at, self.now()))
+                                            p.next_level, p.fill, p.filled_at, self.now(), following))
 
     def arms2_decided(self, p: OptionPlan, reason: str, now: dt.datetime) -> None:
         """The control's first exit decision, with the quote it read this poll: fresh only if `bid` stored a live
@@ -1579,28 +1600,107 @@ class Runner:
         self.arms2_write(self.book2.control_closed(p.trade_id, p.exit_reason, p.exit_fill, self.now()))
 
     def arms2_step(self, now: dt.datetime, bars: Mapping[str, list[regime.Bar]],
-                   tapes: Mapping[str, regime.Tape]) -> None:
+                   tapes: Mapping[str, regime.Tape], stalled: set[str] | None = None) -> None:
         """The second book after the poll. A contract the control quoted fresh this poll reuses that quote (bid and
-        ask); a unit the control no longer quotes is quoted here; a contract still waiting for its split is not."""
+        ask); a unit the control no longer quotes is quoted here; a contract still waiting for its split is not. Then
+        `or_reclaim`: each name's new bar is judged, and its pending and open trades are quoted and stepped."""
         bk = self.book2
         assert bk is not None
         stale = float(self.cfg["feeds"]["quote_stale_flat_s"])
         quotes: dict[str, tuple[float | None, float | None]] = {}
         need: set[str] = set()
-        for v in bk.trades:
-            if v.state != "open":
-                continue
-            seen = self.quote_bid.get(v.symbol)
+
+        def fresh(symbol: str) -> bool:
+            seen = self.quote_bid.get(symbol)
             if seen is not None and seen[2] == now and seen[1] <= stale:
-                quotes[v.symbol] = (seen[0], seen[3])
-            elif v.split == "unit":
+                quotes[symbol] = (seen[0], seen[3])
+                return True
+            return False
+
+        for v in bk.trades:
+            if v.state == "open" and not fresh(v.symbol) and v.split == "unit":
                 need.add(v.symbol)
+        if self.orbook is not None:
+            self.arms2_guard("or-signals", self.arms2_signals, now, bars, tapes)
+            need |= {s for s in self.orbook.symbols() if not fresh(s)}
         if need:
             for q in chain.parse_snapshots(self.feeds.quotes(sorted(need))):
                 age = q.age_s(now)
                 if age is not None and age <= stale:
                     quotes[q.contract.symbol] = (q.bid, q.ask)
-        self.arms2_write(bk.step(now, quotes, bars, tapes))
+        self.arms2_write(bk.step(now, quotes, bars, tapes, killed=self.killed(), stalled=stalled or ()))
+        if self.orbook is not None:
+            self.arms2_write(self.orbook.step(now, quotes, bars, tapes))
+
+    def arms2_signals(self, now: dt.datetime, bars: Mapping[str, list[regime.Bar]],
+                      tapes: Mapping[str, regime.Tape]) -> None:
+        """`or_reclaim` on each name's newest finished bar, once a bar (DEC-0091 points 14 to 18). Gated as the control
+        gates its own signals (`setups.gate` with the range low as the level, the event blocks, the contract the
+        control's rule picks), never by the account's latches, pauses or position count. The caps are checked before
+        the chain is read, and the chain is read only on a signal. Nothing runs before the pre-market levels are
+        final, as the control's entries do not."""
+        ob = self.orbook
+        assert ob is not None
+        if not self.pm_final or now > self.ck.last_entry:         # the clone's entry window (a half day ends early)
+            return
+        late = now.astimezone(NEW_YORK).strftime("%H:%M") >= str(self.cfg["contract"]["late_from"])
+        out: list[dict[str, Any]] = []
+        for root, nm in sorted(self.names.items()):
+            two = bars.get(root, [])
+            if not two:
+                continue
+            last = two[-1].end.astimezone(NEW_YORK).strftime("%H:%M")
+            if self.or_judged.get(root) == last:
+                continue
+            self.or_judged[root] = last
+            sig = opening_range.trigger(two)
+            tape = tapes.get(root)
+            if sig is None or tape is None or tape.atr is None or tape.atr <= 0:
+                continue
+            v = self.or_virtual(sig, root, nm, "", None)
+            if v.vid in ob.seen:
+                continue                                   # a restart sees the same bar again
+            cap = ob.capped(root)
+            if cap is not None:
+                out += ob.signal(v, False, {"entry": sig.entry}, now, refuse=cap)
+                continue
+            try:
+                raw = self.feeds.chain(root, nm.expiry or self.day)
+                quotes = chain.with_model(chain.parse_snapshots(raw), tape.close, now)
+            except Exception:  # noqa: BLE001
+                out += ob.signal(v, False, {"entry": sig.entry}, now, refuse="chain-unavailable")
+                continue
+            atm = min((q for q in quotes if q.contract.side == sig.side and q.iv),
+                      key=lambda q: abs(q.contract.strike - tape.close), default=None)
+            g = setups.gate(sig, tape, tapes.get("SPY"), nm.marks,
+                            session.remaining_move(tape.close, atm.iv if atm else None, now, self.ck),
+                            self.cfg["gates"])
+            event = session.event_block(now, root, self.macro, self.earnings, self.cfg["gates"],
+                                        self.cfg["contract"]["index_names"])
+            if event:
+                g.add("event", False, event)
+            choice = chain.pick(quotes, root, sig.side, nm.expiry or self.day, tape.close, now,
+                                {**self.cfg["contract"], "quote_stale_flat_s": self.cfg["feeds"]["quote_stale_flat_s"]},
+                                nm.oi, self.account_holds, late)
+            g.add("contract", choice.quote is not None, choice.reasons)
+            q = choice.quote
+            limit = None if q is None or q.ask is None else chain.entry_limit(
+                q.ask, float(self.cfg["order"]["entry_buffer_pct"]), float(self.cfg["contract"]["max_ask"]))
+            out += ob.signal(self.or_virtual(sig, root, nm, q.contract.symbol if q is not None else "", limit), g.ok,
+                             {"gates": g.as_json(), "entry": sig.entry, "quoted_ask": None if q is None else q.ask},
+                             now)
+        self.arms2_write(out)
+
+    def or_virtual(self, sig: setups.Signal, root: str, nm: Name, symbol: str, limit: float | None) -> shadow.Virtual:
+        """An `or_reclaim` signal as a virtual entry: the control's next mark beyond the entry, and the entry deadline
+        (the end of the next 2-minute bar)."""
+        nxt = setups.next_level(sig.side, sig.entry, nm.marks, sig.level.price)
+        h, m = (int(x) for x in sig.bar_end.split(":"))
+        ttl = int(self.cfg["order"]["entry_ttl_bars"]) * int(self.cfg["bars"]["minutes"])
+        deadline = dt.datetime.combine(self.day, dt.time(h, m), NEW_YORK) + dt.timedelta(minutes=ttl)
+        return shadow.Virtual(opening_range.ARM, opening_range.vid_of(self.session, root, sig.bar_end), root, symbol,
+                              sig.side, sig.setup, sig.level.name, sig.level.price, sig.invalidation,
+                              nxt.price if nxt else None, sig.bar_end, limit=limit, deadline=deadline.isoformat())
 
     # ---- the dashboard -----------------------------------------------------------------------
     def publish(self, final: bool = False) -> None:

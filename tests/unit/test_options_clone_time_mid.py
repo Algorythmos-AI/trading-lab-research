@@ -59,7 +59,9 @@ def test_only_an_arm_switched_on_by_its_own_key_builds_the_book():
 
 def test_the_repository_config_keeps_both_books_off_and_the_controls_hash():
     ra = RAW["research_arms"]
-    assert ra["enabled"] is False and ra["shadow2"] == {"time_mid": {"enabled": False}}
+    assert ra["enabled"] is False and ra["shadow2"] == {"time_mid": {"enabled": False},
+                                                        "trail_next": {"enabled": False},
+                                                        "or_reclaim": {"enabled": False}}
     assert runner_o.control_config_hash(RAW) == "47c51234229b2842"          # the hash before the block was added
     assert runner_o.exits_order_hash(RAW) == tv.EXITS_ORDER                  # the window key frozen at acceptance
 
@@ -302,7 +304,7 @@ def test_the_second_book_imports_no_order_path():
         imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)} | \
             {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         assert imported <= {"__future__", "datetime", "collections.abc", "dataclasses", "typing", "numpy",
-                            "wt.options.regime"}, name
+                            "wt.options", "wt.options.regime"}, name                 # wt.options: trail_next
     code = ("import sys, wt.options.shadow2, wt.options.time_mid_verdict; print(sorted(m for m in sys.modules if "
             "m.startswith(('wt.oms', 'wt.brokers', 'wt.risk', 'wt.live', 'requests', 'alpaca'))))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
