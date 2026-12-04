@@ -17,7 +17,7 @@
   stays at 87.
 - **Experiment:** EXP-0064.
 - **Source of the ideas:** the @Desi_Trade study (`research/external/desi-trade/`, RESTRICTED), rules R19 (hold to
-  the next level, trail the rest) and R08 with R34 (the reclaim, at the opening candle's high or low). Only the
+  the next level, trail the rest) and R08 with R34 (the reclaim of the opening candle's low). Only the
   mechanics are taken; his results are claims and set no number here.
 
 ## Why
@@ -26,9 +26,10 @@
    no trailing exit. The study's method makes its money from a few trades held past the first target. DEC-0041's
    runner arm (HYP-0044/0045) was to measure this and ended with no verdict (DEC-0059 point 4). `trail_next` asks the
    question again, forward, with a different rule: it trails only from the point where the control takes its profit.
-2. **The opening range is a level the clone does not have.** In the study's newest month the reclaim of the first
-   candle's low or high is one of the most repeated trades, and our level set has no opening-range mark.
-   `or_reclaim` measures that trigger on the clone's own gates, contracts and exits.
+2. **The opening range is a level the clone does not have.** The study has two posts that name an opening-candle
+   level, both in its newest month and both the low (R34); none uses the high. Our level set has no opening-range
+   mark. `or_reclaim` measures that trigger, on the low side only, on the clone's own gates, contracts and exits. A
+   put mirror at the range high would test a rule with no support in the study, so it is left out.
 
 ## Decision
 
@@ -87,13 +88,11 @@
     or before 09:36 New York (09:30 to 09:36; the stand-in, on the clone's 2-minute bars, for the first five-minute
     candle). Missing bars are allowed; a name with no such bar has no range that session. The range is fixed at
     09:36. **(set here)**
-15. **The trigger.** After 09:36, bar A trades beyond an edge of the range (its high above the range high, or its low
-    below the range low); within the 6 bars after A, the first bar that closes back inside the range is the entry
-    bar. A call after a sweep of the low, a put after a sweep of the high. The sweep (bar A) may end before 10:00; the
-    entry bar must end at or after 10:00 and at or before 14:30, the clone's entry window, so the control's ATR and
-    averages are ready. The invalidation is the most extreme price of the sweep (lowest low for a call, highest high
-    for a put) from A to the entry bar. **(set here)**
-16. **Gates.** `wt.options.setups.gate`, called unchanged, with the range edge as the level; the event blocks; the
+15. **The trigger.** After 09:36, bar A trades below the range low (its low below the range low); within the 6 bars
+    after A, the first bar that closes back above the range low is the entry bar. Calls only: the range high is
+    not a trigger. The sweep (bar A) may end before 10:00; the entry bar must end at or after 10:00 and at or before
+    14:30, the clone's entry window, so the control's ATR and averages are ready. The invalidation is the lowest low of the sweep from A to the entry bar. **(set here)**
+16. **Gates.** `wt.options.setups.gate`, called unchanged, with the range low as the level; the event blocks; the
     contract filters of `wt.options.chain`; the contract the control's rule picks. The control's name cooldown, loss
     pause, latches and position count do not apply: nothing reaches the account.
 17. **Entry and exits.** As the DEC-0041 shadow arms: filled at the ask of the first quote after the signal if within
@@ -118,7 +117,8 @@ Before writing this record the author read:
   fill at some point) and DEC-0084's counts (31 clone entries on 18 dates since 2026-10-21, every window together);
 - the author's working notes from earlier sessions, which record the clone's closed-trade count and summed P&L as of
   2026-11-18 (20 trades), and that EXP-0029's running P&L was seen on 2026-11-16;
-- the @Desi_Trade record and his 128 original posts from 2026-11-05 to 2026-12-04.
+- the @Desi_Trade record and his 128 original posts from 2026-11-05 to 2026-12-04, and the review note on #812 that
+  limits R34 to the opening candle's low (two posts, both the low; none the high).
 
 Not read: any exit reason, P&L, return, quote, bar or tape of any clone trade for this record; any opening-range
 statistic; any replay of either rule.
