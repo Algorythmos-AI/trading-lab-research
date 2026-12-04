@@ -1,0 +1,128 @@
+{
+ "candidate_minutes_by_session": {
+  "2026-10-08": 114,
+  "2026-10-09": 72,
+  "2026-10-12": 129,
+  "2026-10-13": 161,
+  "2026-10-14": 128,
+  "2026-10-15": 66,
+  "2026-10-16": 88,
+  "2026-10-19": 66,
+  "2026-10-20": 121,
+  "2026-10-21": 161,
+  "2026-10-22": 126,
+  "2026-10-23": 16,
+  "2026-10-26": 82,
+  "2026-10-27": 154,
+  "2026-10-28": 46,
+  "2026-10-29": 127,
+  "2026-10-30": 100,
+  "2026-11-02": 158,
+  "2026-11-03": 57,
+  "2026-11-04": 86,
+  "2026-11-05": 155,
+  "2026-11-06": 90,
+  "2026-11-09": 170,
+  "2026-11-10": 176,
+  "2026-11-11": 6,
+  "2026-11-12": 81,
+  "2026-11-13": 112,
+  "2026-11-16": 135,
+  "2026-11-17": 157,
+  "2026-11-18": 86,
+  "2026-11-19": 114,
+  "2026-11-20": 128,
+  "2026-11-23": 17,
+  "2026-11-24": 70,
+  "2026-11-25": 101,
+  "2026-11-27": 103,
+  "2026-11-30": 69,
+  "2026-12-01": 96,
+  "2026-12-02": 179,
+  "2026-12-03": 107
+ },
+ "day_blocks": {
+  "entries_max": 589
+ },
+ "entries": 86,
+ "entries_by_code": {
+  "m1": 19,
+  "m2": 67
+ },
+ "entries_by_day_count": {
+  "0": 4,
+  "1": 8,
+  "2": 15,
+  "3": 4,
+  "4": 9
+ },
+ "entries_by_factor": {
+  "0.5": 72,
+  "1.0": 14
+ },
+ "entries_by_hour": {
+  "07": 34,
+  "08": 29,
+  "09": 23
+ },
+ "entries_by_qty_band": {
+  "1-9": 22,
+  "10-49": 64
+ },
+ "failed": {
+  "back_side": 4798,
+  "buyout": 179,
+  "change": 4849,
+  "float": 4558,
+  "not_read": 28794,
+  "offering": 694,
+  "rvol": 2500,
+  "spread": 248,
+  "spread_unknown": 35852,
+  "volume": 14173,
+  "vwap": 18723
+ },
+ "max_entries_one_day": 4,
+ "minutes_scanned": 7200,
+ "minutes_with_candidates": 4210,
+ "notes": {
+  "float_unknown_dropped": 984,
+  "offering_unknown": 28814,
+  "sole_spread": 248,
+  "sole_spread_unknown": 70,
+  "v2_candidates": 491,
+  "v2_leader_failed": 5626,
+  "v2_qualifying": 707,
+  "v2_sole_float": 78,
+  "v2_sole_news": 2299,
+  "v2_sole_spread": 51,
+  "v2_sole_spread_unknown": 15,
+  "v2_sole_volume": 9
+ },
+ "rules": [
+  "HYP-0079"
+ ],
+ "scan_errors": {},
+ "sessions": 40,
+ "sessions_with_entry": 36,
+ "triggers": {
+  "m1_rank1": 16,
+  "m1_rank2": 3,
+  "m2_rank1": 62,
+  "m2_rank2": 5
+ },
+ "why_not": {
+  "bar_volume": 620,
+  "name_max": 991,
+  "no_pattern": 2093,
+  "no_room": 19,
+  "pullback_volume": 134,
+  "repeat_within_5m": 271,
+  "risk_bounds": 90,
+  "veto_extended": 1,
+  "veto_red_volume": 3,
+  "veto_retrace": 14,
+  "veto_topping_tail": 3,
+  "waiting": 2
+ }
+}

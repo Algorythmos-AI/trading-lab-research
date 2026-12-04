@@ -6,13 +6,14 @@ decision is simulated on the scan's candidates, in rank order:
 
   * the entry is m1 or m2 (`setups_live.mom_signals`, with the trial's rules) on the bars closed before the minute;
     it fires when the minute's bar reaches its trigger (the price is then the trigger, or the bar's open above it);
-  * the day's window and entry cap (`MomDay.day_block`, the realised P&L read as 0: never green), two entries a name,
-    one position at a time (approximation: a position is held HOLD_MIN minutes, as no exit is simulated);
+  * the day's window and entry cap (`MomDay.day_block`, the realised P&L read as 0: never green) and two entries a
+    name; as EXP-0063 registers, a repeat trigger in one name within REPEAT_MIN minutes of its last counted entry
+    counts once, and the one-position limit and the day stop are not simulated (there are no exits);
   * the size: `mom_shares` on a US$600 book at the candidate's size factor and the hard caps, on the trigger as the
     ask; zero shares is no entry (`size_zero`).
 
 No exit is simulated and no R or P&L is computed. Outputs carry counts and codes, never a symbol, a price or a
-headline. Approximations are those of EXP-0061's config.yaml, plus HOLD_MIN and "never green".
+headline. Approximations are those of EXP-0061's config.yaml, plus "never green".
 
   run      WT_ENV_FILE=<.env> PYTHONPATH=src python scripts/replay_fire.py run --rules v3 --out <dir>
              [--sessions 40] [--end YYYY-MM-DD] [--data-dir <data>] [--shard k/n] [--per-minute 900]
@@ -40,7 +41,7 @@ import replay_check_v2 as rc  # noqa: E402
 from wt.core.clock import et, to_utc_iso  # noqa: E402
 from wt.live.replay import ReplayClock, _utc  # noqa: E402
 
-HOLD_MIN = 10                     # approximation: a position blocks new entries this long (no exit is simulated)
+REPEAT_MIN = 5                    # EXP-0063: repeat triggers in one name within 5 minutes count once
 BOOK = 600.0                      # the virtual book (US$)
 MAX_QTY, MAX_NOTIONAL = 600, 700.0
 FIRST, LAST = 7 * 60, 10 * 60 - 1
@@ -165,7 +166,8 @@ def run_day(real: Any, day: dt.date, sessions: dict[dt.date, tuple[str, str]], d
     sc, scans, errs = one_pass(sc1.names)
 
     mday = sl.MomDay(budget=BOOK * sl.MOM_RISK_PCT / 100, rules=rules)
-    busy_until = -1
+    last_entry: dict[str, int] = {}
+    triggers: Counter[str] = Counter()
     entries: list[dict[str, Any]] = []
     why_not: Counter[str] = Counter()
     blocks: Counter[str] = Counter()
@@ -175,13 +177,16 @@ def run_day(real: Any, day: dt.date, sessions: dict[dt.date, tuple[str, str]], d
         res, _ = scans[m]
         notes.update(res.notes)
         failed.update(res.failed)
-        if not res.candidates or m < busy_until:
+        if not res.candidates:
             continue
         blk = mday.day_block(m)
         if blk:
             blocks[blk] += 1
             continue
         for c in res.candidates:
+            if c.symbol in last_entry and m - last_entry[c.symbol] < REPEAT_MIN:
+                why_not["repeat_within_5m"] += 1
+                continue
             nb = mday.name_block(c.symbol)
             if nb:
                 why_not[nb] += 1
@@ -191,6 +196,7 @@ def run_day(real: Any, day: dt.date, sessions: dict[dt.date, tuple[str, str]], d
             if want_sig is None:
                 why_not[first_why] += 1
                 continue
+            triggers[f"{want_sig.code}_rank{c.rank}"] += 1
             factor = mday.size_factor(c.size, foreign=c.foreign)
             ask = float(want_sig.trigger)
             limit = sl.entry_limit(ask)
@@ -199,7 +205,7 @@ def run_day(real: Any, day: dt.date, sessions: dict[dt.date, tuple[str, str]], d
                 why_not["size_zero"] += 1
                 continue
             mday.on_entry(c.symbol)
-            busy_until = m + HOLD_MIN
+            last_entry[c.symbol] = m
             entries.append({"minute": f"{m // 60:02d}:{m % 60:02d}", "code": want_sig.code, "rank": c.rank,
                             "factor": factor, "qty_band": "1-9" if qty < 10 else ("10-49" if qty < 50 else "50+")})
             break
@@ -207,7 +213,7 @@ def run_day(real: Any, day: dt.date, sessions: dict[dt.date, tuple[str, str]], d
             "minutes_scanned": len(scans), "scan_errors": dict(sorted(errs.items())),
             "minutes_with_qualifying": sum(1 for res, _ in scans.values() if res.qualifying),
             "minutes_with_candidates": sum(1 for res, _ in scans.values() if res.candidates),
-            "entries": entries, "why_not": dict(sorted(why_not.items())), "day_blocks": dict(sorted(blocks.items())),
+            "entries": entries, "triggers": dict(sorted(triggers.items())), "why_not": dict(sorted(why_not.items())), "day_blocks": dict(sorted(blocks.items())),
             "failed": dict(sorted(failed.items())), "notes": dict(sorted(notes.items())),
             "quotes_fetched": len(tape.asof), "context_names": len(sc.names)}
 
@@ -224,6 +230,8 @@ def summarize(days: list[dict[str, Any]]) -> dict[str, Any]:
             "entries_by_hour": dict(sorted(Counter(e["minute"][:2] for e in ents).items())),
             "entries_by_qty_band": dict(Counter(e["qty_band"] for e in ents)),
             "minutes_with_candidates": sum(d["minutes_with_candidates"] for d in days),
+            "candidate_minutes_by_session": {d["day"]: d["minutes_with_candidates"] for d in days},
+            "triggers": dict(sum((Counter(d.get("triggers", {})) for d in days), Counter()).most_common()),
             "minutes_scanned": sum(d["minutes_scanned"] for d in days),
             "why_not": dict(sum((Counter(d["why_not"]) for d in days), Counter()).most_common()),
             "day_blocks": dict(sum((Counter(d["day_blocks"]) for d in days), Counter())),

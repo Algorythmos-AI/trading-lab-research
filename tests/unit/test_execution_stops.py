@@ -222,7 +222,7 @@ def test_the_scorecard_prints_the_stock_desks_stops_from_its_own_files(tmp_path,
     monkeypatch.setattr(wsc, "VA_S", tmp_path / "virtual_account.json")
     import datetime as dt
     lines = wsc.s_stop_lines(dt.date(2026, 11, 27))
-    assert lines[0].startswith("- Stop rule (DEC-0066, HYP-0076 since 2026-12-02)")   # the committed scope
+    assert lines[0].startswith("- Stop rule (DEC-0066, HYP-0079 since 2026-12-04)")   # the committed scope
     assert "most 1 of 2" in lines[1] and "slip 1 of 2" in lines[1] and "since the reset of 2026-11-20" in lines[1]
 
 
