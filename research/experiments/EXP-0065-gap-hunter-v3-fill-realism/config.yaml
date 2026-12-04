@@ -1,0 +1,44 @@
+# EXP-0065: Gap Hunter v3's entries, from signal to fill (DEC-0090). A measurement of execution, not of edge.
+# Frozen before v3 has run a session on the host. No rule, size, limit, exit or stop of HYP-0079 changes because of it.
+experiment: EXP-0065
+decision: DEC-0090
+hypotheses: [HYP-0079]              # the trial whose entries are measured; no hypothesis or trial of its own
+status: registered                  # registered 2026-12-05, before the first v3 session
+family: none                        # a measurement: config/trial_registry.yaml is untouched
+related: [EXP-0063]                 # part 2 lists the same execution facts; this record fixes when they are read and what a flag means
+question: >
+  Do v3's triggers become filled entries, and at what cost against the risk each entry takes? Per session: how many
+  triggers reach an order, how many orders fill, how many expire unfilled or are refused and why, before and after
+  09:30; how wide the spread was against the risk per share at the decision; what the fill gave up against the ask it
+  was decided on; and how the live entries compare in number with EXP-0063's replay run on the same sessions.
+source: the mom_scan, signal_blocked, entry_placed, entry_not_placed, entry_filled and entry_cancelled rows of
+  data/live/smallcap_journal.jsonl on the host, trial HYP-0079 only (one read-only read over IAP SSH as wt)
+start: the first session the release carrying DEC-0090's switch-on runs on the host
+span: 10 sessions from the start in which HYP-0079 is armed (a session not armed is not counted)
+read: once, after the span; earlier session checks report counts only and set no flag
+measures:                           # sums over the span; split before 09:30 and from 09:30 by the row's signal_t
+  funnel:
+    - candidate minutes (mom_scan rows with a qualifying name)
+    - signals blocked, by blocker code (one row a reason, as the runner journals them)
+    - entries placed; entries not placed, by state
+    - entries filled (whole or part) and cancelled unfilled, by the cancel's why
+  fill_rate: entries filled / entries placed
+  spread_to_risk: (ask - bid) / (ask - stop) from the signal row's nbbo and stop; median and quartiles over entries placed
+  entry_shortfall: the entry_filled row's slip_c and slip_r (the fill against the ask it was decided on); median and quartiles
+  replay: >
+    EXP-0063's part 1 driver (scripts/replay_fire.py, its frozen definition of a triggered entry) run once on the
+    span's sessions; replay entries per session beside live entries placed per session, and their totals
+flags:                              # fixed now, before any v3 session; a flag is a reason to write a record, never a change
+  not_decidable: fewer than 10 entries placed in the span (the span is then read again at 20 armed sessions, once)
+  F1_fills_lag: fill_rate below 0.50
+  F2_cost_heavy: median spread_to_risk at or above 0.25, or median entry slip_r at or above 0.25
+  F3_replay_gap: live entries placed fewer than half the replay's entries over the span
+  F1_F2_by_time: each flag is also stated for the before-09:30 and from-09:30 entries apart, so a flag is placed in time
+what_follows: >
+  No flag changes v3. A raised flag lets a new record propose a fix chosen from these counts (for example a
+  spread-to-risk cap before 09:30, a longer entry life, or a limit placement rule), with its own hypothesis, experiment
+  and decision, decided by the owner. With no flag raised, nothing follows from this record.
+never_read: [pnl, r_ of a trade, exit, outcome, realised, equity, virtual, trade_closed fields, "any price after the fill"]
+reports:
+  never: [a symbol, a price, a headline, a setup name]   # AGENTS.md data classes; counts, ratios and codes only
+  output: report.md and report.json beside this file, made once after the span by a counts script added in the report's pull request

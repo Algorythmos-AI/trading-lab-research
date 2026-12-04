@@ -163,3 +163,13 @@ harness's `--rules v3` and `--rules v3b`.
 - **Switch-on.** `S.switched_on: [HYP-0079]` in `config/risk.yaml`, from 2026-12-04. The stop rule counts HYP-0079's
   closed trades from that date (`S.stop_rule.counts`). DEC-0066 has the matching note.
 - No R, exit or P&L was computed or read. The counts are entries before any exit.
+
+### 2026-12-05: EXP-0065 measures v3's entries from signal to fill
+
+- Registered before the first v3 session. EXP-0065 follows each HYP-0079 trigger to an order and a fill over the
+  first 10 armed sessions: the fill rate, the spread against the risk per share at the decision, the fill's shortfall
+  against the ask, and live entries against EXP-0063's replay on the same sessions. Counts and ratios only; no exit,
+  trade R or P&L.
+- Its flags (fill rate under 0.50, a median cost of 0.25R or more, live entries under half the replay's) are fixed in
+  its `config.yaml`. A flag changes nothing in v3; it is a reason for a new record, decided by the owner.
+- No trial: `config/trial_registry.yaml` is unchanged.
