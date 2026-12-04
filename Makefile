@@ -29,7 +29,7 @@ TYPED_MODULES := src/wt/scanner/momentum.py src/wt/research/b_audit.py src/wt/re
                  src/wt/options/clone_site.py \
                  src/wt/options/dryrun.py src/wt/options/variants.py src/wt/options/exp0037.py \
                  src/wt/options/pipeline_check.py src/wt/research/external_posts.py \
-                 src/wt/options/shadow.py src/wt/options/arms_verdict.py \
+                 src/wt/options/shadow.py src/wt/options/arms_verdict.py src/wt/options/shadow2.py src/wt/options/time_mid_verdict.py \
                  src/wt/owner/positions.py src/wt/data/feeds.py src/wt/ops/keys_check.py \
                  src/wt/options/select.py src/wt/options/select_stage2.py src/wt/options/select_fetch.py \
                  src/wt/options/radar_candidates.py src/wt/options/universe.py src/wt/options/radar_select.py \

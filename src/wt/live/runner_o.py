@@ -40,7 +40,7 @@ from wt.oms.options import OptionPlan, OptionsOMS, PlanStore, book
 from wt.ops import hc, locks
 from wt.ops import alerts as pg
 from wt.ops.alerts import Alerts, Pager
-from wt.options import chain, clone_names, clone_site, regime, session, setups, shadow
+from wt.options import chain, clone_names, clone_site, regime, session, setups, shadow, shadow2
 from wt.options import levels as lv
 from wt.options.intraday import daily_raw
 from wt.options.regime import NEW_YORK
@@ -237,6 +237,13 @@ def release_commit(root: Path = ROOT) -> str:
     return sha if out.returncode == 0 and len(sha) == 40 else "unknown"
 
 
+def exits_order_hash(cfg: Mapping[str, Any]) -> str:
+    """A hash of the control's `exits` and `order` sections: the window key of DEC-0079's arm (point 6)."""
+    import hashlib
+    body = json.dumps({k: cfg.get(k) for k in ("exits", "order")}, sort_keys=True, default=str)
+    return hashlib.sha256(body.encode()).hexdigest()[:16]
+
+
 def control_config_hash(cfg: Mapping[str, Any]) -> str:
     """A hash of the control's configuration: config/options_clone.yaml as loaded, without the `research_arms`
     block, so that turning the arms on is not a change of EXP-0029's config and any other change is."""
@@ -330,8 +337,12 @@ class Runner:
         self.leader_cache: dict[tuple[str, str], regime.Tape | None] = {}
         self.gap_logged: set[str] = set()
         self.stamp: dict[str, str] = {}
-        self.quote_bid: dict[str, tuple[float, float, dt.datetime]] = {}   # symbol -> this poll's fresh quote bid
+        # symbol -> this poll's fresh quote: (bid, age, time, ask); the ask is last so the DEC-0041 readers keep indexes
+        self.quote_bid: dict[str, tuple[float, float, dt.datetime, float | None]] = {}
         self.arms_setup()
+        self.book2: shadow2.Book2 | None = None
+        self.stamp2: dict[str, str] = {}
+        self.arms2_setup()
 
     # ---- helpers -----------------------------------------------------------------------------
     def today(self) -> list[OptionPlan]:
@@ -458,6 +469,8 @@ class Runner:
         self.prepare()
         self.restore_cooldowns()
         self.arms_guard("restore", self.arms_restore)
+        if self.book2 is not None:
+            self.arms2_guard("restore", self.arms2_restore)
         self.write("armed", session=self.session, names=sorted(self.names), off=sorted(self.off),
                    own_account=getattr(self.broker, "own_account", False), options_level=self.options_level,
                    plans_open=[p.trade_id for p in self.plans if p.active],
@@ -740,6 +753,8 @@ class Runner:
                           "The 04:00 to 09:30 range could not be read. No entries until it is.", 4)
         if self.shadow is not None:                      # last: the control has managed and entered for this poll
             self.arms_guard("step", self.arms_step, now, bars, tapes)
+        if self.book2 is not None:                       # the second book (DEC-0079), after the control and the first
+            self.arms2_guard("step", self.arms2_step, now, bars, tapes)
 
     def critical(self, why: str) -> None:
         if not self.paged_critical:
@@ -871,6 +886,8 @@ class Runner:
                         "record and the plan file have the name, the setup and the level.", 3)
         if self.shadow is not None and p.fill is not None:
             self.arms_guard("runner", self.arms_runner, p)
+        if self.book2 is not None and p.fill is not None:
+            self.arms2_guard("fill", self.arms2_fill, p)
         if self.over_cap(p):
             self.off["fill-over-cap"] = "a fill above the premium cap"
             self.exit(p, "operational", self.now())
@@ -889,7 +906,7 @@ class Runner:
         if q is not None and q.bid is not None and age is not None:
             self.quote_ages.append((now, age))
             if age <= float(self.cfg["feeds"]["quote_stale_flat_s"]):
-                self.quote_bid[p.symbol] = (q.bid, age, now)       # read by the runner arm only (HYP-0044)
+                self.quote_bid[p.symbol] = (q.bid, age, now, q.ask)   # read by the shadow books only
                 return q.bid, age
         # Only a price counts toward the age: a quote with no bid never makes a mark that has not moved for minutes
         # look fresh. Of the two prices, the lower: a bid under the stop is never hidden behind a mark above it, and
@@ -940,6 +957,10 @@ class Runner:
         tries = self.exit_tries.setdefault(p.trade_id, [])
         tries.append(now)
         done = self.oms.exit_now(p, reason)
+        if len(tries) == 1 and self.book2 is not None:   # the control's first exit decision: the DEC-0079 split
+            self.arms2_guard("decided", self.arms2_decided, p, reason, now)
+        elif reason in shadow.SAFETY_EXITS and self.book2 is not None:   # a later safety exit: units close with it
+            self.arms2_guard("safety", self.arms2_safety, p, reason, now)
         if done:
             self.finish(p)
             return
@@ -960,6 +981,8 @@ class Runner:
                       "journal's trade_closed record and its plan file name it.", 4)
         if self.shadow is not None:
             self.arms_guard("control-closed", self.arms_control_closed, p)
+        if self.book2 is not None:
+            self.arms2_guard("control-closed", self.arms2_control_closed, p)
         rop = p.return_on_premium(self.fee)
         self.pager.once_per_day(f"options-clone:exit-{p.trade_id}", "Options clone exited",
                         f"A paper {pg.word(p.side, SIDES, 'option')} position closed"
@@ -1468,6 +1491,116 @@ class Runner:
                 if age is not None and age <= stale:
                     quotes[q.contract.symbol] = (q.bid, q.ask)
         self.arms_write(sh.step(now, quotes, bars, tapes))
+
+    # ---- the second shadow book (DEC-0079) -------------------------------------------------------
+    # Built from `research_arms.shadow2` alone; `arms_cfg` stays empty and `research_arms.enabled` is never read here,
+    # so the DEC-0041 book, its tags and its fetches stay off (DEC-0059). Same file, its own stamp and guard.
+    def arms2_guard(self, what: str, fn: Callable[..., Any], *args: Any) -> Any:
+        try:
+            return fn(*args)
+        except Exception as e:  # noqa: BLE001 — a research arm must never cost a trade
+            try:
+                self.arms2_write([{"ts": self.now().isoformat(), "event": "fault", "arm": f"book2:{what}",
+                                   "error": f"{e.__class__.__name__}: {str(e)[:120]}"}], force=True)
+            except Exception:  # noqa: BLE001
+                pass
+            return None
+
+    def arms2_setup(self) -> None:
+        """The second book, or none: a block that cannot be read is a fault in the shadow file, never a stopped
+        runner. Nothing is written when no arm is switched on."""
+        self.book2, self.stamp2 = None, {}
+        ra = self.cfg.get("research_arms")
+        block = ra.get("shadow2") if isinstance(ra, Mapping) else None
+        try:
+            arms = shadow2.arms_on(block)
+            if not arms:
+                return
+            self.stamp2 = {"release": release_commit(), "config": control_config_hash(self.cfg),
+                           "exits_order": exits_order_hash(self.cfg)}
+            self.book2 = shadow2.Book2(self.session, arms, self.cfg["exits"], self.fee, self.ck.flatten)
+        except Exception as e:  # noqa: BLE001
+            self.book2 = None
+            try:
+                self.arms2_write([{"ts": self.now().isoformat(), "event": "fault", "arm": "book2:setup",
+                                   "error": f"{e.__class__.__name__}: {str(e)[:120]}"}], force=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def arms2_write(self, records: Sequence[Mapping[str, Any]], force: bool = False) -> None:
+        """Append to the shadow file, each record stamped with the release, the control's config hash and the hash of
+        its `exits` and `order` sections (DEC-0079 point 6 and dated note rule 6)."""
+        if not records or not (self.book2 is not None or force):
+            return
+        p = self.arms_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a") as fh:
+            for r in records:
+                fh.write(json.dumps({**r, **self.stamp2}, default=str) + "\n")
+
+    def arms2_restore(self) -> None:
+        """A restart rebuilds the book from its own rows, then closes with the control every virtual contract whose
+        control trade was booked while the runner was down (dated note rule 5)."""
+        assert self.book2 is not None
+        if self.arms_path().exists():
+            rows = []
+            for line in self.arms_path().read_text().splitlines():
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
+            self.book2.restore(rows)
+        out: list[dict[str, Any]] = []
+        for p in self.plans:
+            if p.state in ("closed", "unresolved"):
+                out += self.book2.control_closed(p.trade_id, p.exit_reason, p.exit_fill, self.now())
+        self.arms2_write(out)
+
+    def arms2_fill(self, p: OptionPlan) -> None:
+        assert self.book2 is not None and p.fill is not None
+        self.arms2_write(self.book2.on_fill(p.trade_id, p.root, p.symbol, p.side, p.setup, p.invalidation,
+                                            p.next_level, p.fill, p.filled_at, self.now()))
+
+    def arms2_decided(self, p: OptionPlan, reason: str, now: dt.datetime) -> None:
+        """The control's first exit decision, with the quote it read this poll: fresh only if `bid` stored a live
+        quote at this very poll (a broker-mark fallback stores none)."""
+        assert self.book2 is not None
+        seen = self.quote_bid.get(p.symbol)
+        fresh = seen is not None and seen[2] == now
+        bid, ask = (seen[0], seen[3]) if fresh and seen is not None else (None, None)
+        self.arms2_write(self.book2.control_decided(p.trade_id, reason, bid, ask, fresh, bool(p.breakeven), now))
+
+    def arms2_safety(self, p: OptionPlan, reason: str, now: dt.datetime) -> None:
+        assert self.book2 is not None
+        self.arms2_write(self.book2.control_safety(p.trade_id, reason, now))
+
+    def arms2_control_closed(self, p: OptionPlan) -> None:
+        assert self.book2 is not None
+        self.arms2_write(self.book2.control_closed(p.trade_id, p.exit_reason, p.exit_fill, self.now()))
+
+    def arms2_step(self, now: dt.datetime, bars: Mapping[str, list[regime.Bar]],
+                   tapes: Mapping[str, regime.Tape]) -> None:
+        """The second book after the poll. A contract the control quoted fresh this poll reuses that quote (bid and
+        ask); a unit the control no longer quotes is quoted here; a contract still waiting for its split is not."""
+        bk = self.book2
+        assert bk is not None
+        stale = float(self.cfg["feeds"]["quote_stale_flat_s"])
+        quotes: dict[str, tuple[float | None, float | None]] = {}
+        need: set[str] = set()
+        for v in bk.trades:
+            if v.state != "open":
+                continue
+            seen = self.quote_bid.get(v.symbol)
+            if seen is not None and seen[2] == now and seen[1] <= stale:
+                quotes[v.symbol] = (seen[0], seen[3])
+            elif v.split == "unit":
+                need.add(v.symbol)
+        if need:
+            for q in chain.parse_snapshots(self.feeds.quotes(sorted(need))):
+                age = q.age_s(now)
+                if age is not None and age <= stale:
+                    quotes[q.contract.symbol] = (q.bid, q.ask)
+        self.arms2_write(bk.step(now, quotes, bars, tapes))
 
     # ---- the dashboard -----------------------------------------------------------------------
     def publish(self, final: bool = False) -> None:
