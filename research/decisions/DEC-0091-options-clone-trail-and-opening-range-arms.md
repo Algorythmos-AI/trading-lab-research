@@ -1,8 +1,8 @@
 # DEC-0091: two shadow arms on the options clone: a trailed runner past the clone's exit, and the opening-range reclaim
 
-- **Status: ACCEPTED on 2026-12-04 (Sydney).** Proposed the same day, after the owner approved the plan that asks
-  for this record in chat ("shadow trials only"); accepted by the owner's merge of the pull request that changed this
-  line.
+- **Status: ACCEPTED** by the owner's merge of the pull request that changed this line (its merge date is the
+  acceptance date). Proposed on 2026-12-04 (Sydney), after the owner approved the plan that asks for this record in
+  chat ("shadow trials only").
 - **NOT blind.** It was written after the author had read results of the control it is measured beside. What was
   seen is listed in "Disclosure". No session up to and including the one of the acceptance counts.
 - **Amends nothing.** DEC-0030, DEC-0041, DEC-0059, DEC-0064 and DEC-0079 stand as written. The control (the clone's
@@ -82,10 +82,10 @@
     `exits_order` hash in each row); a change to either ends the trial with whatever it has. Close without a verdict
     on **2027-09-30** if it has fewer than 30 units.
 
-### When `trail_next` splits (dated note, 2026-12-04, written before acceptance)
+### How the arms run (dated note, 2026-12-04, written before acceptance)
 
-Reading the order path (`wt.oms.options`) showed two cases point 10 leaves open. This note settles them; no test,
-threshold, seed, window or close date changes.
+Reading the order path (`wt.oms.options`) and writing the arms' code showed cases the points above leave open. This
+note settles them; no test, threshold, seed, window or close date changes.
 
 1. **The split is judged once, on the control's first close event for the trade:** its first exit decision
    (`Runner.exit`), or, if the control closes with no exit decision before it, the close itself. A resting target
@@ -95,6 +95,19 @@ threshold, seed, window or close date changes.
 2. **After the split the unit is on its own.** Later decisions of the control (a retry, a safety exit while its own
    exit order is still being worked) do not touch it; only point 11's exits close it. Before the split the arm closes
    with the control on every close, as point 9 says.
+3. **A restart.** A poll that reads a bid writes no row, so after a restart an open `trail_next` unit's 120-second
+   quote clock (point 11.2) starts again at the restart: the time the runner was down is not a gap the arm saw.
+4. **Where the arms are booked.** Point 1's "second `wt.options.shadow.Shadow`" is, in the code, the second book
+   `wt.options.shadow2.Book2` (`trail_next`, beside DEC-0079's `time_mid`) and `wt.options.opening_range.OrBook`
+   (`or_reclaim`'s own trades); both write to the same shadow file under the runner's second-book guard.
+5. **`or_reclaim`'s bar A** (point 15) is the first bar of the excursion below the range low: the first bar trading
+   below it since the last 2-minute close above it. A bar that trades below and closes back above may itself be A;
+   the entry bar is never A. The entry bar must come within 6 bars of A.
+6. **When `or_reclaim` judges a bar.** Each name's newest finished bar is judged once, at a poll inside the clone's
+   entry window and only once the pre-market levels are final, as the control judges its own setups. A bar is seen
+   only after it ends, so the last bar judged ends before the window closes (14:28; 11:28 on a half day).
+7. **`or_reclaim`'s caps** (point 18) count entries taken, pending or filled; an entry that lapses unfilled does not
+   count. The caps are checked before the chain is read.
 
 ### `or_reclaim` (HYP-0081)
 
