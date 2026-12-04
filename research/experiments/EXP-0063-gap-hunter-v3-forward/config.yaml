@@ -1,7 +1,7 @@
 # EXP-0063: Gap Hunter v3 (DEC-0090). Part 1 a counts-only replay before the switch-on; part 2 the forward paper trial.
 # Frozen before any run. No development-span or holdout P&L is read; part 1 computes no exit, R or P&L.
 experiment: EXP-0063
-status: registered                  # registered 2026-12-04, DEC-0090 proposed; nothing has run
+status: running                     # registered 2026-12-04; part 1 ran once and passed at step 1 (README note of 2026-12-04); part 2 from the switch-on
 decision: DEC-0090
 hypotheses: [HYP-0079]
 family: S                           # one trial: family S goes from 5 to 6; the global count stays at 87

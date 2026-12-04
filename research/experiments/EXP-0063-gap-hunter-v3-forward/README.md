@@ -41,3 +41,26 @@ asks whether the looser rule triggers at all, and not too often. Part 2 is the t
 ## Reports
 
 Counts, reason codes and ids only. Never a symbol, a price, a headline or a setup name (AGENTS.md, "Data classes").
+
+## Dated notes
+
+### 2026-12-04: part 1 ran once; step 1 passes the go rule
+
+- **Code.** `integration` at 51ce435e (the v3 code, #809), with `scripts/replay_fire.py` brought into line with
+  `config.yaml`'s `triggered_entry` in the switch-on pull request (below). The driver is `scripts/replay_fire.py
+  run --rules v3`, which reuses `scripts/replay_check_v2.py`'s replay plumbing; `config.yaml` names the latter.
+- **Sessions.** The 40 market sessions 2026-10-08 to 2026-12-03, the last full session before the run.
+- **Counts** (`results.json`, counts and codes only):
+  - 86 triggered entries; at most 4 on any one day; 36 of 40 sessions with one or more
+    (sessions by entries: 0: 4, 1: 8, 2: 15, 3: 4, 4: 9);
+  - by trigger: m1 19, m2 67; by rank: 78 rank 1, 8 rank 2;
+  - by size factor: 1.0 14, 0.5 72;
+  - candidate minutes 4,210 of 7,200 scanned; the 4-a-day cap stopped 589 candidate minutes.
+- **Go rule met at step 1** (`config_a`). Step 2 is not run. 86 is above `report_over` (60), so the counts were
+  reported to the owner before the switch-on (DEC-0090 note of 2026-12-04).
+- **How the run went, in full.** A first run was started with a one-position hold of 10 minutes, which
+  `triggered_entry` does not register. It was stopped before any session's output was read, the script was
+  corrected (repeat triggers in a name within 5 minutes count once; no one-position limit), and the run was made
+  again from the start. In that run, 2026-12-02 and 2026-12-03 failed in the parallel run with a RuntimeError (no
+  output written) and were run again alone with the same code; the other 38 sessions were not run again.
+- No exit, R or P&L was computed or read.

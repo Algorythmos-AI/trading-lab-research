@@ -2,7 +2,7 @@ id: HYP-0079
 trial: "GAP-HUNTER-V3"
 family: S                       # the stock desk's paper book (DEC-0066): forward-only paper trials, counted apart from the global 87; total 6
 spec: none                      # the rule is DEC-0090 "The rule (frozen)": DEC-0086 as amended by DEC-0088, with the v3 changes
-status: pre-registered          # DEC-0090 (proposed 2026-12-04). NOT blind: see DEC-0090 "Disclosure". No result of v2 or v3 was seen; no v2 P&L exists
+status: pre-registered          # DEC-0090 (ACCEPTED 2026-12-04; EXP-0063 part 1 passed at step 1, config_a). NOT blind: see DEC-0090 "Disclosure". No result of v2 or v3 was seen; no v2 P&L exists
 arm: paper                      # on the Gap Hunter account; switched on only after EXP-0063 part 1 passes its go rule
 statement: "On the DEC-0085 universe, trading the highest-ranked of the top three qualifying % gainers that has a trigger between 07:00 and 10:00 New York time with DEC-0090's two entries, exits, day limits and size factors in the US$600 book has positive mean R per closed trade after the fills the paper broker actually gives."
 rule: gap_hunter_v3             # DEC-0090 "The rule (frozen)"

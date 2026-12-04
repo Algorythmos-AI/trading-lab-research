@@ -1,8 +1,8 @@
 # DEC-0090: Gap Hunter v3, v2's rule loosened
 
-- **Status: PROPOSED on 2026-12-04.** The owner accepts it by merging the pull request that changes this line to
-  ACCEPTED. It takes effect on the host with the release that carries the v3 code, and only once EXP-0063 part 1 has
-  passed its go rule.
+- **Status: ACCEPTED on 2026-12-04.** The owner accepted it by merging the pull request that changed this line from
+  PROPOSED (2026-12-04, #808). EXP-0063 part 1 passed its go rule at step 1 (dated note below). It takes effect on the
+  host with the release that carries the switch-on.
 - **What it settles:** the rule Gap Hunter trades from its switch-on. It loosens v2's scan, entries and window, and
   makes fresh news a size factor instead of a gate.
 - **What it changes:**
@@ -153,4 +153,13 @@ harness's `--rules v3` and `--rules v3b`.
 
 ## Dated notes
 
-None yet. The chosen ladder step and the switch-on date are added here.
+### 2026-12-04: EXP-0063 part 1 passed at step 1; HYP-0079 switched on with `config_a`
+
+- **Counts** (EXP-0063 `results.json`): 86 triggered entries in the 40 sessions 2026-10-08 to 2026-12-03, at most 4
+  on any one day; 36 of the 40 sessions had at least one. The go rule (at least 8, at most 4 a day) is met at step 1,
+  so step 2 (`config_b`) is not run and `momentum.V3_STEP` stays `"a"`.
+- **Over 60.** 86 is above the 60 that EXP-0063 reports to the owner before the switch-on. It was reported in chat on
+  2026-12-04 and the owner gave the go-ahead before this change was merged.
+- **Switch-on.** `S.switched_on: [HYP-0079]` in `config/risk.yaml`, from 2026-12-04. The stop rule counts HYP-0079's
+  closed trades from that date (`S.stop_rule.counts`). DEC-0066 has the matching note.
+- No R, exit or P&L was computed or read. The counts are entries before any exit.

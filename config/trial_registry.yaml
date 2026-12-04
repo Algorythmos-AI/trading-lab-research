@@ -50,4 +50,4 @@ families:
     - {decision: DEC-0076, total: 4, status: accepted}    # EXP-0054: HYP-0072 GAP-HUNTER-ROTATE (the best-ranked tier-2 name with a valid order), shadow first
     - {decision: DEC-0086, total: 5, status: accepted}    # EXP-0059: HYP-0076 GAP-HUNTER-V2 (the rank-1 pre-market % gainer, first pullback and level break); HYP-0072 closed
     - {decision: DEC-0087, total: 7, status: withdrawn}    # EXP-0060: HYP-0077 V2-SHADOW-RANK1, HYP-0078 V2-SHADOW-NO-MACD, shadow arms beside HYP-0076 against a simulated control (not a trial)
-    - {decision: DEC-0090, total: 6, status: proposed}    # EXP-0063: HYP-0079 GAP-HUNTER-V3 (v2's rule loosened, news a size factor); HYP-0076 closed, superseded
+    - {decision: DEC-0090, total: 6, status: accepted}    # EXP-0063: HYP-0079 GAP-HUNTER-V3 (v2's rule loosened, news a size factor); HYP-0076 closed, superseded

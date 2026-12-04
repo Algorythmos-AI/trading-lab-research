@@ -196,3 +196,5 @@ def test_the_shipped_config_scopes_sleeve_s_once_gap_hunter_v2_is_switched_on():
     assert rule is not None and rule.cum_r_max_loss == -6.0 and rule.review_at_trades == 30
     if "HYP-0076" in s.get("switched_on", []):
         assert rule.trial == "HYP-0076" and rule.since is not None
+    if "HYP-0079" in s.get("switched_on", []):                     # DEC-0090: HYP-0079's trades only, from its switch-on
+        assert rule.trial == "HYP-0079" and rule.since is not None
