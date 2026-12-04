@@ -5,12 +5,12 @@ They stay in this private repository and never go to the dashboard, issues or lo
 reads them (`corpus_files` in `src/wt/ops/publish.py`). See `NOTICE.md`.
 
 Vincent Desiano (@Desi_Trade) day-trades /NQ, /ES and index and single-name options off levels he marks before the
-open, and posts his trades, plans and results. This record holds his **1,305 original posts from 2025-10-30 to
-2026-11-05**, cleaned, coded and summarised, so no one has to collect or read them again.
+open, and posts his trades, plans and results. This record holds his **1,427 original posts from 2025-10-30 to
+2026-12-03** (New York time), cleaned, coded and summarised, so no one has to collect or read them again.
 
 **Read his results as claims.** He sells a levels product, a mentorship and prop-firm codes. He also posts his
 losing periods (a red February, six flat weeks in late 2025, two large red days in July and August). His stated
-win rate is about 50%. Yet when he names a setup, the post is nearly always a win (in `stats.md`, 37 of 38
+win rate is about 50%. Yet when he names a setup, the post is nearly always a win (in `stats.md`, 38 of 39
 break-and-retest posts that state an outcome are wins): he names the setup mostly when it worked. **Never read a
 win rate or an edge out of this record.** It describes a method; it does not show that the method pays. The lab
 tests the parts it adopts (DEC-0041).
@@ -18,7 +18,7 @@ tests the parts it adopts (DEC-0041).
 ## Start here
 
 1. [`method.md`](method.md): how he trades, in one page, with post citations.
-2. [`rules.md`](rules.md): the method as 33 numbered rules, each marked testing, have, deferred or rejected.
+2. [`rules.md`](rules.md): the method as 36 numbered rules, each marked testing, ended, have, deferred or rejected.
 3. [`options-playbook.md`](options-playbook.md): his options handling set against our clone, part by part.
 4. [`comparison.md`](comparison.md): every gap between him and the lab, and the action for each.
 5. [`timeline.md`](timeline.md): month by month, the market, what he did and what he claimed.
@@ -74,7 +74,8 @@ Agreement on the second sample, after the rules were tightened:
 | `direction` | 96% |
 | `kind` | 87% |
 
-The first sample was the same except `setups` (96%) and `vehicle` (95%).
+The first sample was the same except `setups` (96%) and `vehicle` (95%). The 122 posts added on 2026-12-04
+(2026-11-05 to 2026-12-03) were coded once by the same rules and are in neither sample.
 
 Almost every `kind` disagreement fell between neighbouring trading kinds: a plan against a level call, a trade
 against a swing. Each disagreement led to a written tie-breaker in `CODING.md`, and every post on those boundaries
