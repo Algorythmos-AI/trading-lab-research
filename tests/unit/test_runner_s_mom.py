@@ -737,3 +737,52 @@ def test_a_held_names_bar_read_never_waits_longer_than_the_stop_can(v2, monkeypa
     monkeypatch.setattr(runner_s, "with_deadline", spy)
     run_with(tape_of({"ABC": m1_day([(5.72, 5.73, 5.55, 5.58, 50_000)])}))
     assert waits and max(waits) <= 3.0 and runner_s.MOM_HELD_BARS_S <= 3.0
+
+
+# ---- Gap Hunter v3 (HYP-0079, DEC-0090) ----------------------------------------------------------------------------
+@pytest.fixture
+def v3(v2, monkeypatch):
+    """As `v2`, with HYP-0079 switched on instead."""
+    monkeypatch.setattr(runner_s, "switched_on", lambda: frozenset({"HYP-0079"}))
+    return v2
+
+
+def test_v3_enters_with_no_news_at_half_size_and_journals_v2_beside_it(v3):
+    # V3 takes the first live trigger: on this tape an m2 break in the warm-up (one touch is enough under V3)
+    after = [(5.80, 6.05, 5.90, 6.02, 80_000), (6.02, 6.15, 6.00, 6.12, 60_000), (6.12, 6.14, 5.95, 5.97, 60_000)]
+    tape = tape_of({"ABC": m1_day(after)})
+    tape.news = []                                                   # no fresh news: V2's rule d would fail it
+    b = session(tape)
+    rows = journal(v3)
+    assert one(rows, "armed")["trial"] == "HYP-0079"
+    placed = one(rows, "entry_placed")
+    assert placed["code"] in sl.MOM_CODES and placed["size"] == 0.5 and placed["trial"] == "HYP-0079"
+    assert one(rows, "trade_closed")["trial"] == "HYP-0079"
+    scans = events(rows, "mom_scan")
+    assert all(r["trial"] == "HYP-0079" and "v2_qualifying" in r["notes"] for r in scans)
+    pre = [r for r in scans if r["minute"] < "09:30"]
+    assert pre and all(r["notes"]["v2_qualifying"] == 0 for r in pre)  # before the open V2 fails it on news
+    flat_and_watched(b, rows)
+
+
+def test_v3_a_failing_session_news_probe_never_blocks_entries(v3, monkeypatch):
+    # The session probe (through with_deadline) never answers; the scanner's own per-name reads do. V2 would wait on
+    # `news_unreadable` all morning; V3 trades on, since news is a size factor and each name's buyout rule still
+    # reads its own news (an unread name fails closed as `buyout_unknown`).
+    real = runner_s.with_deadline
+
+    def probe_down(fn, *a, **kw):
+        if getattr(fn, "__name__", "") == "news":
+            raise ConnectionError("news")
+        return real(fn, *a, **kw)
+    monkeypatch.setattr(runner_s, "with_deadline", probe_down)
+    after = [(5.80, 6.05, 5.90, 6.02, 80_000), (6.02, 6.15, 6.00, 6.12, 60_000), (6.12, 6.14, 5.95, 5.97, 60_000)]
+    sink = Sink()
+    b = run_with(tape_of({"ABC": m1_day(after)}), alerts=sink)
+    rows = journal(v3)
+    down = one(rows, "news_unreadable")
+    assert down["arming"] is True and down["action"].startswith("entries stay on")
+    assert not events(rows, "news_readable")                          # the flag is never cleared, and need not be
+    placed = one(rows, "entry_placed")
+    assert placed["trial"] == "HYP-0079" and b.orders
+    assert f"paper-s:news-down:{DAY.isoformat()}" not in [k for k, _, _ in sink.sent]

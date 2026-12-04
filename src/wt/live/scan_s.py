@@ -303,11 +303,12 @@ def parse_mom_snapshot(snap: Any, day: dt.date, prev: dt.date) -> MomSnap | None
 
 
 def mom_prefilter(snaps: Mapping[str, Any], day: dt.date, prev: dt.date,
-                  splits: Mapping[str, float] | None = None) -> dict[str, MomSnap]:
-    """The names priced $2-$20 and up at least +30% on today's share basis. `splits`: raw / split-adjusted previous
-    close for the names with a split effective today (`split_factors`), so a forward split cannot hide a leader whose
-    raw change reads under +30% (DEC-0088 rule b)."""
+                  splits: Mapping[str, float] | None = None, rules: Any = None) -> dict[str, MomSnap]:
+    """The names priced $2-$20 and up at least +30% on today's share basis (V3: its own price and change, via
+    `rules`). `splits`: raw / split-adjusted previous close for the names with a split effective today
+    (`split_factors`), so a forward split cannot hide a leader whose raw change reads under +30% (DEC-0088 rule b)."""
     from dataclasses import replace as _replace
+    price, change = (MOM_PRICE_PREFILTER, MOM_CHANGE_PREFILTER) if rules is None else (rules.price, rules.change_min)
     out = {}
     for sym in sorted(snaps):
         s = parse_mom_snapshot(snaps[sym], day, prev)
@@ -316,8 +317,7 @@ def mom_prefilter(snaps: Mapping[str, Any], day: dt.date, prev: dt.date,
         f = (splits or {}).get(sym, 1.0)
         if f != 1.0:
             s = _replace(s, split=f)
-        if MOM_PRICE_PREFILTER[0] <= s.last <= MOM_PRICE_PREFILTER[1] \
-                and s.last / s.prev_close - 1 >= MOM_CHANGE_PREFILTER - 1e-9:
+        if price[0] <= s.last <= price[1] and s.last / s.prev_close - 1 >= change - 1e-9:
             out[sym] = s
     return out
 
@@ -495,6 +495,23 @@ class ScanLate(Exception):
     """The scan's own deadline passed between two reads (MomScanner.minute's `end`): it ends with what it has."""
 
 
+def v2_notes(readings: list[Any]) -> dict[str, int]:
+    """Counts of what V2 (HYP-0076's rules) makes of the same minute, beside a V3 scan (DEC-0090): over the names
+    V2's prefilter keeps, its qualifying and candidate counts, its leader sit-out and its one-rule failures. Codes
+    and counts only."""
+    from wt.scanner import momentum as mom
+    pool = [r for r in readings if mom.leader_pool(r, mom.V2)]
+    res = mom.scan(pool, mom.V2)
+    out = {"v2_qualifying": len(res.qualifying), "v2_candidates": len(res.candidates)}
+    if res.notes.get("leader_failed"):
+        out["v2_leader_failed"] = 1
+    for r in pool:
+        why = mom.failures(r, mom.V2)
+        if len(why) == 1:
+            out[f"v2_sole_{why[0]}"] = out.get(f"v2_sole_{why[0]}", 0) + 1
+    return out
+
+
 @dataclass
 class MomScanner:
     """Gap Hunter v2's minute scan. `rest`: the market-data client (AlpacaREST, or the replay's). `universe`: the
@@ -518,6 +535,7 @@ class MomScanner:
     bars_lock: Any = field(default_factory=threading.Lock)     # the bar cache: refreshed from two threads
     sec_cache: dict[int, Any] = field(default_factory=dict)     # CIK -> submissions JSON, read once a session
     news_shadow: bool = False            # DEC-0089: journal the SEC reading of rule d beside the store's (live runner)
+    rules: Any = None                    # momentum.Rules of the switched-on trial; None: V2 (HYP-0076)
     shadow_pool: Any = None              # one worker for the shadow's SEC reads (made on first use)
     shadow_job: Any = None               # its read in flight, if any
     sec_live: dict[int, tuple[float, Any]] = field(default_factory=dict)   # CIK -> (monotonic read time, JSON)
@@ -534,7 +552,7 @@ class MomScanner:
     def snapshots(self) -> dict[str, MomSnap]:
         if self.splits is None:                          # once a session; a failed read fails this scan, retried next
             self.splits = split_factors(self.rest, self.universe, self.prev, self.day)
-        return mom_prefilter(fetch_snapshots(self.rest, self.universe), self.day, self.prev, self.splits)
+        return mom_prefilter(fetch_snapshots(self.rest, self.universe), self.day, self.prev, self.splits, self.rules)
 
     def _context(self, syms: list[str]) -> None:
         """Read the day context of names new to the scan. Each group of names is stored as soon as it is read, so a
@@ -694,11 +712,15 @@ class MomScanner:
     def _minute(self, now: dt.datetime) -> tuple[Any, dict[str, MomSnap]]:
         from wt.scanner import features
         from wt.scanner import momentum as mom
+        rules = self.rules or mom.V2
         snaps = self.snapshots()
         syms = sorted(snaps)
         self.scans += 1
         if not syms:
-            return mom.scan([]), snaps
+            empty = mom.scan([], rules)
+            if rules is not mom.V2:
+                empty = replace(empty, notes=dict(sorted({**empty.notes, **v2_notes([])}.items())))
+            return empty, snaps
         self.refresh_bars(syms, now)
         now_min = minute_of_day(now)
         # what today's bars already decide (volume, VWAP, the back side) is read before any day context is fetched
@@ -709,7 +731,7 @@ class MomScanner:
                 continue
             facts[s] = bar_facts(b)
         early = {s for s, (vol, _, vw, hod, hod_min) in facts.items()
-                 if vol >= mom.VOLUME_MIN and vw is not None and snaps[s].last >= vw
+                 if vol >= rules.volume_floor(now_min) and vw is not None and snaps[s].last >= vw
                  and not (hod_min < mom.BACK_SIDE_BEFORE_MIN and snaps[s].last < max(hod, snaps[s].last)
                           * (1 - mom.BACK_SIDE_DROP))}
         self._context(sorted(early))
@@ -719,6 +741,10 @@ class MomScanner:
             fresh: dict[str, bool | None] = {}
         else:
             buy, fresh = self._news(sorted(early), now) if early else ({}, {})
+        sec: dict[str, bool | None] = {}
+        if not rules.news_gate and now_min < mom.NEWS_UNTIL_MIN and not self.late():
+            # V3: no fresh news is half size; an SEC filing may say what the late store does not (never a failure)
+            sec = self.sec_recent(sorted(x for x in early if fresh.get(x) is not True), now)
 
         def reading(s: str) -> Any:
             if s in facts:
@@ -746,7 +772,8 @@ class MomScanner:
                                offering_recent=off, hod=max(hod, last),
                                hod_min=hod_min if hod >= last else now_min,
                                vwap=vw if vw is not None else float("inf"), minute=now_min, fresh_news=fr,
-                               foreign=self.foreign is None or s in self.foreign)   # unknown: half size
+                               foreign=self.foreign is None or s in self.foreign,   # unknown: half size
+                               sec_news=sec.get(s), context_read=s in early)
         readings = {s: reading(s) for s in syms}
         for _ in range(MOM_LEADER_TRIES):             # DEC-0088 rule b: rank the leader on the split basis
             pool = [r for r in readings.values() if mom.leader_pool(r)]
@@ -758,7 +785,42 @@ class MomScanner:
             self._context([lead])
             readings[lead] = reading(lead)
         readings_ = [readings[s] for s in syms]
-        return self.with_news_shadow(mom.scan(readings_), readings, fresh, now), snaps
+        res = mom.scan(readings_, rules)
+        if rules is not mom.V2:
+            res = replace(res, notes=dict(sorted({**res.notes, **v2_notes(readings_)}.items())))
+        return self.with_news_shadow(res, readings, fresh, now), snaps
+
+    def sec_recent(self, syms: list[str], now: dt.datetime) -> dict[str, bool | None]:
+        """V3: did an SEC filing of SEC_NEWS_FORMS land in the 24 hours before `now`, per name (None: not read)? The
+        same single worker, cache and budget as DEC-0089's shadow (whose reads then come from this cache)."""
+        from wt.scanner import momentum as mom
+        until = pd.Timestamp(now)
+        until = until.tz_localize("UTC") if until.tzinfo is None else until
+        since = until - pd.Timedelta(hours=mom.NEWS_HOURS)
+        out: dict[str, bool | None] = {}
+        t0, reads = time.monotonic(), 0
+        for s in syms:
+            cik = self.cik_of(s) if self.cik_of is not None else None
+            if cik is None:
+                continue
+            got = self.sec_live.get(cik)
+            if got is None or time.monotonic() - got[0] >= MOM_SHADOW_TTL_S:
+                if reads >= MOM_SHADOW_READS or self.late() or time.monotonic() - t0 >= MOM_SHADOW_BUDGET_S:
+                    continue
+                reads += 1
+                stop = t0 + MOM_SHADOW_BUDGET_S if self.end is None else min(t0 + MOM_SHADOW_BUDGET_S, self.end)
+                try:
+                    ok, js = self._shadow_read(cik, stop)
+                except Exception:  # noqa: BLE001 — unread is unknown: half size, as no news
+                    ok, js = False, None
+                if not ok:
+                    break
+                got = (time.monotonic(), js) if js is not None else None
+                if got is None:
+                    continue
+                self.sec_live[cik] = got
+            out[s] = sec_news_recent(got[1], since, until)
+        return out
 
     def with_news_shadow(self, res: Any, readings: Mapping[str, Any], fresh: Mapping[str, bool | None],
                          now: dt.datetime) -> Any:

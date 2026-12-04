@@ -302,7 +302,7 @@ def session_trial(on: frozenset[str]) -> tuple[str, str | None]:
     one that is switched on. With none switched on it runs the reversal rule with entries off, as it did before
     Gap Hunter existed; with more than one, the first of them (Gap Hunter v2, Gap Hunter, its rotation, then the
     reversal rule) with entries off, because nothing says which of them the day's one position belongs to."""
-    known = [t for t in (sl.MOM_TRIAL, sl.GAP_TRIAL, sl.ROTATION_TRIAL, sl.TRIAL) if t in on]
+    known = [t for t in (sl.MOM_V3_TRIAL, sl.MOM_TRIAL, sl.GAP_TRIAL, sl.ROTATION_TRIAL, sl.TRIAL) if t in on]
     if len(known) == 1:
         return known[0], None
     if known:
@@ -913,7 +913,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
     trial, why_not = session_trial(switched_on())
     gap = trial in sl.GAP_TRIALS         # Gap Hunter's day (HYP-0071 or HYP-0072); otherwise the reversal rule's
     rotate = trial == ROTATION_TRIAL     # DEC-0076: the day's name is the best-ranked tier-2 name with a valid order
-    mom = trial == sl.MOM_TRIAL          # DEC-0086: Gap Hunter v2, pre-market momentum from 07:00
+    mom = trial in sl.MOM_TRIALS         # DEC-0086: Gap Hunter v2 (and v3, DEC-0090), pre-market momentum from 07:00
+    from wt.scanner import momentum as _mom
+    mrules = _mom.rules_for(trial)       # the trial's thresholds: V2 for HYP-0076, V3 for HYP-0079
     if why_not:
         refuse(why_not)
     role = env("WT_ROLE", "primary")
@@ -1158,14 +1160,14 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                                 regular_hours=lambda: open_dt <= clock() < close_dt) if mom else
                      OMS(broker, guard=guard, context=context, persist=store.save, on_entry=on_entry,
                          strategy=STRATEGY, sleep=sleep, clock=lambda: clock().timestamp()))
-    mday = sl.MomDay(budget=max(va.equity, 0.0) * sl.MOM_RISK_PCT / 100)    # the day's v2 limits; 1R in US$
+    mday = sl.MomDay(budget=max(va.equity, 0.0) * sl.MOM_RISK_PCT / 100, rules=mrules)    # the day's v2 limits; 1R in US$
     # What the day's limits are built from: its v2 entries and its closes (P&L in US$), in order. A close is booked
     # when its exit price is known, at the stop until then, and corrected when the fill is read (mom_rebuild).
     mom_ents: list[str] = []
     mom_closes: dict[str, tuple[str, float]] = {}
 
     def mom_rebuild() -> None:
-        fresh = sl.MomDay(budget=mday.budget)
+        fresh = sl.MomDay(budget=mday.budget, rules=mrules)
         for sym in mom_ents:
             fresh.on_entry(sym)
         for sym, pnl in mom_closes.values():
@@ -1211,7 +1213,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         stop0 = p.initial_stop if isinstance(p, MultiPlan) else p.stop
         px = px if px is not None else p.stop
         entry = p.avg_entry or 0.0
-        own = (sl.MOM_TRIAL if isinstance(p, MomPlan) else
+        own = ((trial if mom else sl.MOM_TRIAL) if isinstance(p, MomPlan) else
                ((trial if gap else sl.GAP_TRIAL) if isinstance(p, GapPlan) else sl.TRIAL)) if p.origin == "entry" else None
         more: dict[str, Any] = {}
         if isinstance(p, GapPlan):
@@ -1528,9 +1530,11 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         except Exception as e:  # noqa: BLE001 — unread news fails every name's buyout rule as unknown
             if not news_down[0]:
                 news_down[0] = True
+                waits = not mom or mrules.news_gate
                 log("news_unreadable", day=day, error=e.__class__.__name__, arming=arming,
-                    action="entries wait; read again each minute")
-                if role != "shadow":
+                    action=("entries wait; read again each minute" if waits
+                            else "entries stay on; each name's buyout rule fails closed while unread"))
+                if role != "shadow" and waits:
                     pager.fire(f"paper-s:news-down:{day.isoformat()}", "Gap Hunter v2: news unreadable, entries wait",
                                "The news source could not be read, so every name would fail its buyout rule. New "
                                "entries wait and the news is read again each minute until 10:00; exits are managed "
@@ -1569,7 +1573,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             refuse("no prior session in the market calendar")
         elif uni:
             mscan = scan_s.MomScanner(rest, day, prior_sessions, uni, clock, shares_asof=shares_asof, cik_of=cik_of,
-                                      foreign=mom_foreign(), news_shadow=True)
+                                      foreign=mom_foreign(), news_shadow=True, rules=mrules)
         lacking = [x for x in mom_missing if x != "news"]       # unreadable news has its own page, resolved on recovery
         if lacking and role != "shadow":
             pager.once_per_day("paper-s:v2-inputs", "Gap Hunter v2 armed with an input missing",
@@ -1679,9 +1683,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
 
     def gates(now: dt.datetime) -> list[str]:
         out = [f"entries_off:{r}" for r in off]
-        if news_down[0]:
-            out.append("news_unreadable")
-        if kill_on:
+        if news_down[0] and (not mom or mrules.news_gate):   # V3 (HYP-0079): news is a size factor, so the session
+            out.append("news_unreadable")                    # probe never blocks; each name's buyout rule still fails
+        if kill_on:                                          # closed as `buyout_unknown` when its news is unread
             out.append("kill_file")
         if va.latched:
             out.append(f"latched:{va.latch_reason}")
@@ -2310,7 +2314,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                 continue
             if r.get("event") == "entry_filled" and r.get("code") in sl.MOM_CODES:
                 ents.append(str(r.get("symbol")))
-            elif r.get("event") == "trade_closed" and r.get("trial") == sl.MOM_TRIAL:
+            elif r.get("event") == "trade_closed" and r.get("trial") == trial:
                 try:
                     pnl = (float(r["exit"]) - float(r["entry"])) * float(r["qty"])
                 except (KeyError, TypeError, ValueError):
@@ -2399,7 +2403,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         for c in res.candidates:
             b = mscan.bars.get(c.symbol)
             live = mscan.live_inputs(c.symbol, msnaps.get(c.symbol), sn_now)
-            sig = sl.mom_signals(b, c.reading.last, (now_min, sec), **live) if b is not None and len(b) else {}
+            sig = sl.mom_signals(b, c.reading.last, (now_min, sec), **live, rules=mrules) \
+                if b is not None and len(b) else {}
             rules.append({"rank": c.rank, "size": c.size, **{k: v.row() for k, v in sig.items()}})
         hhmm = minute.tz_convert(ET).strftime("%H:%M")
         log("mom_scan", day=day, trial=trial, minute=hhmm, qualifying=len(res.qualifying), failed=res.failed,
@@ -2430,7 +2435,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         minute, now_min, _ = mom_now(now)
         if minute == mom_minute[0] or pd.Timestamp(now).floor("min") != minute:
             return
-        if not sl.MOM_START_MIN <= now_min < sl.MOM_EXTENDED_LAST_MIN:
+        if not sl.MOM_START_MIN <= now_min < mrules.extended_last_min:
             return
         mom_minute[0] = minute
         if scan_job:                                          # the last one is still running, past its deadline
@@ -2478,7 +2483,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             b = mscan.bars.get(c.symbol)
             if sn is None or b is None or not len(b):
                 continue
-            want = sl.mom_choose(sl.mom_signals(b, sn.last, (now_min, sec), **mscan.live_inputs(c.symbol, sn, now)))
+            want = sl.mom_choose(sl.mom_signals(b, sn.last, (now_min, sec), **mscan.live_inputs(c.symbol, sn, now),
+                                                rules=mrules))
             if want is not None:
                 mom_place(c, want, b, sn, now, minute)
                 return                                        # the highest-ranked live trigger takes the entry
@@ -2535,7 +2541,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         if not blockers and q is not None and not sl.bid_over_stop(float(q[0]), want.stop):
             blockers.append("bid_at_stop")                    # DEC-0088 choice f
         if not blockers and q is not None:                    # DEC-0088 rule a: daily room, on the ask the entry pays
-            room = sl.mom_room_ok(float(q[1]), want.stop, mscan.daily_room(sym) if mscan is not None else None)
+            room = sl.mom_room_ok(float(q[1]), want.stop, mscan.daily_room(sym) if mscan is not None else None,
+                                  mrules)
             if room is not True:
                 blockers.append("room_unknown" if room is None else "no_room")
         if not blockers and q is not None:
@@ -2688,8 +2695,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         if p.state == "entry_working":
             # Part of the entry has filled and the rest still works: the watched stop and 10:00 apply to the shares
             # held. When either fires, the rest of the entry is cancelled (confirmed) and the shares go out below.
-            if now_min >= sl.MOM_FLAT_MIN:
-                why = "time_1000"
+            if now_min >= mrules.flat_min:
+                why = mrules.flat_reason
             else:
                 sb = mom_stop_bid(p, p.stop, bid, tr, now)
                 why = "stop" if sb is not None and sb <= p.stop + 1e-9 else None
@@ -2708,7 +2715,8 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         st = mom_state(p, last, now)
         if st is None:
             return
-        act = sl.mom_exit_step(st, pd.Timestamp(now), now_min, mom_stop_bid(p, st.stop, bid, tr, now), last, b)
+        act = sl.mom_exit_step(st, pd.Timestamp(now), now_min, mom_stop_bid(p, st.stop, bid, tr, now), last, b,
+                               mrules)
         p.wt["mx"] = asdict(st)
         store.save(p)
         if act is None:
@@ -2753,7 +2761,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         at the market that waits pages once. An exit the broker refuses is a miss (`exit_rejected`), paged after
         EXIT_REJECT_PAGE_AFTER."""
         misses = int(p.wt.get("misses", 0))
-        how, k = sl.exit_try(misses, now_min, reason)
+        how, k = sl.exit_try(misses, now_min, reason, mrules)
         if bid is None:
             if p.wt.get("waiting") != how:                    # once a spell (and when the sale becomes due at market)
                 log("exit_waiting_quote", trade_id=p.trade_id, code=p.code, reason=reason, misses=misses, due=how,
@@ -2947,7 +2955,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             # ---- entries ----
             if mom:
                 local = pd.Timestamp(now).tz_convert(ET)
-                if (news_down[0] and plan is None and local.hour * 60 + local.minute < sl.MOM_FLAT_MIN
+                if (news_down[0] and plan is None and local.hour * 60 + local.minute < mrules.flat_min
                         and (news_at[0] is None or (now - news_at[0]).total_seconds() >= 60)):
                     news_probe(now)        # nothing held, an entry still possible: at most NEWS_PROBE_S once a minute
                 mom_entries(now)
