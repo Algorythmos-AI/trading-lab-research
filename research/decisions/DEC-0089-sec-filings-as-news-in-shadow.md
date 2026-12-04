@@ -1,7 +1,8 @@
 # DEC-0089: SEC filings read as Gap Hunter v2's fresh news, in shadow only
 
-- **Status: PROPOSED on 2026-12-04.** It is accepted by a later pull request that sets this line to ACCEPTED, as for
-  DEC-0081. Merging the pull request that carries it does not accept it.
+- **Status: ACCEPTED on 2026-12-04.** The owner accepted it by merging the pull request that changed this line from
+  PROPOSED (2026-12-04, #804), at the owner's instruction in chat. The shadow takes effect on the host with the release
+  that carries its code, and EXP-0062's span starts on the first session that release runs.
 - **What it settles:** a second reading of DEC-0088 rule d (fresh news before 09:30) from SEC filings, made in shadow
   beside the live reading and journaled as counts.
 - **What it changes:** nothing that trades. Rule d keeps reading DEC-0081's store, and HYP-0076's rule is unchanged.
