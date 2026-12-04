@@ -1,7 +1,7 @@
 id: HYP-0080
 trial: "OC-TRAIL-NEXT"
-family: O                       # options desk (DEC-0028); counted in family O by DEC-0091 (54 once accepted)
-status: pre-registered          # DEC-0091 (PROPOSED 2026-12-04). NOT blind: see DEC-0091 "Disclosure"; forward only, no earlier session counts
+family: O                       # options desk (DEC-0028); counted in family O by DEC-0091 (54)
+status: pre-registered          # DEC-0091 (ACCEPTED 2026-12-04; proposed the same day). NOT blind: see DEC-0091 "Disclosure"; forward only, no earlier session counts
 arm: shadow                     # a virtual second contract in the runner's second shadow book: never an order
 statement: "On the options clone's trades that the control closes at its 50% target or at the next mark, a virtual second contract bought at the same fill, which follows the control exactly until that exit decision and then trails, leaving only on a finished 2-minute stock close through the 2-minute EMA9 against the trade, on reaching the following mark, or at 15:10, has a higher return on premium after fees than the real contract. Virtual only: never an order."
 rule: trail_next                # DEC-0091 points 8 to 11; both setups (retest and rejection), pooled

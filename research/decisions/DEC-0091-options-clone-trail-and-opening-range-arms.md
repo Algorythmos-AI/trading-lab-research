@@ -1,8 +1,8 @@
 # DEC-0091: two shadow arms on the options clone: a trailed runner past the clone's exit, and the opening-range reclaim
 
-- **Status: PROPOSED on 2026-12-04 (Sydney).** The owner approved the plan that asks for this record in chat on
-  2026-12-04 ("shadow trials only"). It is accepted by the owner's merge of a pull request that changes this line to
-  ACCEPTED.
+- **Status: ACCEPTED on 2026-12-04 (Sydney).** Proposed the same day, after the owner approved the plan that asks
+  for this record in chat ("shadow trials only"); accepted by the owner's merge of the pull request that changed this
+  line.
 - **NOT blind.** It was written after the author had read results of the control it is measured beside. What was
   seen is listed in "Disclosure". No session up to and including the one of the acceptance counts.
 - **Amends nothing.** DEC-0030, DEC-0041, DEC-0059, DEC-0064 and DEC-0079 stand as written. The control (the clone's
