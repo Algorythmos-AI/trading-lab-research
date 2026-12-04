@@ -397,6 +397,18 @@ def test_a_fault_on_a_later_name_keeps_the_rows_of_the_names_judged_before_it(tm
     assert "book2:or-signals" in {x["arm"] for x in on["shadow"] if x["event"] == "fault"}
 
 
+def test_a_bar_ending_at_1430_is_judged_at_the_poll_after_it_and_a_later_one_is_not(tmp_path, monkeypatch):
+    r = tra.session_run(tmp_path / "on", monkeypatch, ON3)["r"]
+    judged: list[str] = []
+    monkeypatch.setattr(orr, "trigger", lambda bars: judged.append(bars[-1].end.strftime("%H:%M")))
+    r.pm_final, r.or_judged = True, {}
+    assert r.ck.last_entry == at("14:30")
+    r.arms2_signals(at("14:30", 30), {"SPY": [two_min("14:30", 582.0)]}, {})        # point 15: "at or before 14:30"
+    r.arms2_signals(at("14:32", 30), {"SPY": [two_min("14:32", 582.0)]}, {})
+    r.arms2_signals(at("14:33", 0), {"SPY": [two_min("14:30", 582.0)], "QQQ": [two_min("14:30", 500.0)]}, {})
+    assert judged == ["14:30"]
+
+
 # ---------------------------------------------------------------- the verdicts
 def sessions(n: int) -> list[str]:
     d, out = dt.date(2027, 1, 4), []

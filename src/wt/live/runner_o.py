@@ -1641,12 +1641,15 @@ class Runner:
         final, as the control's entries do not."""
         ob = self.orbook
         assert ob is not None
-        if not self.pm_final or now > self.ck.last_entry:         # the clone's entry window (a half day ends early)
+        grace = dt.timedelta(minutes=int(self.cfg["bars"]["minutes"]))
+        if not self.pm_final or now > self.ck.last_entry + grace:  # a bar ending at the window's close is seen after it
             return
         late = now.astimezone(NEW_YORK).strftime("%H:%M") >= str(self.cfg["contract"]["late_from"])
         for root, nm in sorted(self.names.items()):
             two = bars.get(root, [])
             if not two:
+                continue
+            if two[-1].end > self.ck.last_entry:               # the entry bar ends in the clone's entry window
                 continue
             last = two[-1].end.astimezone(NEW_YORK).strftime("%H:%M")
             if self.or_judged.get(root) == last:
