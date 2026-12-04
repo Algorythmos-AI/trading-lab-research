@@ -1,10 +1,10 @@
 # EXP-0055: the options clone's 5-minute time stop judged at the quote's midpoint, as a shadow arm (DEC-0079).
 # Forward only: a virtual contract beside each real fill, never an order. Frozen with DEC-0079; a changed value is a new experiment.
 experiment: EXP-0055
-status: proposed                # DEC-0079 PROPOSED 2026-11-25; registered on its acceptance; no results file until the report
+status: registered              # DEC-0079 ACCEPTED 2026-12-04 (proposed 2026-11-25); no results file until the report
 decision: DEC-0079
 hypotheses: [HYP-0073]
-trials: 1                       # family O: 51 now, 52 once DEC-0079 is accepted; the global count stays at 87
+trials: 1                       # family O: 51 -> 52 on DEC-0079's acceptance; the global count stays at 87
 question: >
   On the clone's trades closed by the time stop while the quote's midpoint was above the fill, does holding on
   under the control's other exits give a higher return on premium after fees than the real exit?

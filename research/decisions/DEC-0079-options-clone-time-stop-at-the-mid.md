@@ -1,7 +1,8 @@
 # DEC-0079: A shadow arm on the options clone: the 5-minute time stop judged at the quote's midpoint
 
-- **Status: PROPOSED on 2026-11-25 (Sydney; 2026-11-24 after the close, New York).** The owner asked for this record
-  in chat on 2026-11-25. It is accepted by the owner's merge of a pull request that changes this line to ACCEPTED.
+- **Status: ACCEPTED on 2026-12-04 (Sydney; 2026-12-04 before the open, New York).** Proposed on 2026-11-25 at the
+  owner's request in chat; accepted by the owner's merge of the pull request that changed this line, which also added
+  the dated note "How the arm follows the control" below before acceptance.
 - **NOT blind.** It was written after the author had read results of the rule it tests. What was seen is listed in
   "Disclosure". No session up to and including the one of the acceptance counts.
 - **Amends nothing.** DEC-0030 (the clone and its exits), DEC-0031 (the dry run), DEC-0041, DEC-0059 and DEC-0064
@@ -74,6 +75,37 @@ whose spread, not their direction, made them look stalled, and whether that pays
 10. **A pass changes nothing by itself.** Trading the midpoint rule is a change to the control's exits: its own record
     and new trials for the clone's setups.
 
+## How the arm follows the control (dated note, 2026-12-04, written before acceptance)
+
+Reading the code that will carry the arm (`wt.options.shadow`, `wt.live.runner_o`) showed that points 2 and 3, as
+first written, leave cases open and would let the virtual contract leave the control before the control's time-stop
+exit: the shadow evaluator's own exit check has no broker-side target or stop fills, no mark fallback and no
+`protect_kind` check. This note settles them. It narrows point 2 and keeps point 3 exact; no test, threshold, seed,
+window or close date changes.
+
+1. **Before the split the arm makes no exit of its own.** Every close of the control except the time stop (`time`)
+   closes the virtual contract with it, recorded as `with-control:<reason>`, at the control's exit price. This covers
+   the premium stop, the breakeven stop, the chart close, the next level, the target and its broker fill, the broker
+   stop, and every safety exit. This replaces point 2's "priced at the bid" for those closes only: the two contracts
+   are one trade up to here, so their difference is zero by construction, as point 3 says.
+2. **The split** is the control's first `time` exit decision for the trade (`Runner.exit`), not the later poll on
+   which the exit order fills. At that poll, with the quote the control's decision read:
+   - if the midpoint is at or below the fill, the virtual contract closes with the control (difference zero; not a
+     unit);
+   - if the midpoint is above the fill, the trade is a **unit**: the virtual contract stays open and from then on is
+     managed by the control's exits (point 2), with the time stop judged at the midpoint and every exit priced at the
+     bid of the quote read at the poll it fires on.
+3. **No midpoint.** If the control's `time` decision was made without a fresh quote (the broker-mark fallback) or the
+   quote has no ask, the virtual contract closes with the control and the trade is counted as `unknown`: not a unit,
+   never tested, listed in the counts.
+4. **No control price.** If the control's exit price is missing or its plan ends unresolved, a virtual contract that
+   is to close with it closes at the last bid it saw, recorded with the suffix `:last-bid`.
+5. **Restarts.** The split's inputs (the reason, the poll time, the bid, ask and midpoint) are written in the shadow
+   row and restored after a restart. A virtual contract whose control trade closed while the runner was down is
+   closed by rule 1 or 4 when the runner comes back.
+6. **The window's key.** Each shadow row carries a hash of the control's `exits` and `order` sections; point 6's
+   window is read from that hash, not from the whole config hash.
+
 ## Disclosure
 
 Before writing this record the author read, on 2026-11-25 (Sydney), from the host's options journal:
@@ -86,6 +118,10 @@ Before writing this record the author read, on 2026-11-25 (Sydney), from the hos
 Not read: the quote's midpoint or ask at any time-stop exit, any tape, any replay of this rule. No unit can be
 computed for those sessions, because the runner kept no midpoint at its exits; they could not count in any case
 (point 6).
+
+Since then, before this note (2026-12-04): the counts in DEC-0084 (31 clone entries on 18 dates since 2026-10-21,
+every window together), and the clone's code and records. No P&L, return, exit reason, quote or tape of any session
+was read for this note.
 
 ## Not changed
 
