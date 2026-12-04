@@ -270,3 +270,11 @@ threshold or score, and no result of this rule was seen.
   page when an input is missing. News that cannot be read makes new entries wait (every name would fail its buyout
   and fresh-news rules as unknown), pages, and is read again once a minute until 10:00; entries resume when it answers.
 
+
+### 2026-12-04: superseded by DEC-0090 (proposed)
+
+DEC-0090 proposes Gap Hunter v3, a new trial (HYP-0079), in place of this rule. When DEC-0090 is accepted, HYP-0076
+closes: superseded, no verdict. It ran about 2 sessions and made no closed trade. Its journal rows stay as they are.
+EXP-0059 ends with it. This record, as amended by DEC-0088, stays on record as v2's rule, and every part of it that
+DEC-0090 does not change stays in force for v3. v2's rules keep running each minute as counts-only `v2_*` notes. No
+result of this rule was seen.
