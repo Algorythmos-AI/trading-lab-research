@@ -72,3 +72,20 @@ result exists. This record changes no rule. Any later record that changes rule d
 
 - No change to rule d, DEC-0081's store, the other scan rules, the entries or the exits.
 - No paid news feed (the owner's choice of 2026-11-26 stands).
+
+## Dated notes
+
+### 2026-12-04: DEC-0090 (proposed) pre-empts the shadow; EXP-0062 keeps counting
+
+DEC-0090 (proposed) makes fresh news a size factor in Gap Hunter v3 (HYP-0079), not a gate. Fresh is an item in
+DEC-0081's store or an SEC filing through this record's reader, in the 24 hours before the minute. This answers the
+question "What may follow" left open, by the owner's decision of 2026-12-04, before EXP-0062 has run its span.
+
+EXP-0062 keeps counting:
+
+- From v3's switch-on, its span counts the sessions HYP-0079 is armed, not HYP-0076. Its 20-session count carries on
+  across the switch.
+- `news_sole` stays v2's notion. It is read from the counts-only `v2_*` notes v3 keeps for v2's rules.
+- Its other measures are unchanged.
+
+Nothing else in this record changes.

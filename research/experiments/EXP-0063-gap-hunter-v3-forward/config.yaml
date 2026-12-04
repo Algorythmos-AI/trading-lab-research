@@ -1,0 +1,73 @@
+# EXP-0063: Gap Hunter v3 (DEC-0090). Part 1 a counts-only replay before the switch-on; part 2 the forward paper trial.
+# Frozen before any run. No development-span or holdout P&L is read; part 1 computes no exit, R or P&L.
+experiment: EXP-0063
+status: registered                  # registered 2026-12-04, DEC-0090 proposed; nothing has run
+decision: DEC-0090
+hypotheses: [HYP-0079]
+family: S                           # one trial: family S goes from 5 to 6; the global count stays at 87
+trials: 1
+supersedes: EXP-0059                # HYP-0076's forward experiment, ended with it (DEC-0090)
+related: [EXP-0061, EXP-0062]
+question: >
+  Part 1: on the last 40 sessions, how many entries would v3's scan and triggers have given, before any exit?
+  Part 2: does trading the highest-ranked of the top three qualifying % gainers from 07:00 to 10:00 with DEC-0090's
+  rules have positive mean R per closed trade in the paper book?
+
+part_1:                             # counts only; run before the switch-on, on the integration SHA that carries the v3 code
+  driver: scripts/replay_check_v2.py --rules v3   # step 2: --rules v3b
+  scope: whole market                # the candidate set of EXP-0061's approximations, with this rule's price and change floors
+  sessions: the 40 market sessions ending with the last full session before the run date, named in the run note
+  approximations: as EXP-0061 config.yaml (snapshot, quotes in two passes, trigger read from the bar, float, news, offering)
+  counts:
+    - candidate minutes (a minute with at least one qualifying name), per session
+    - m1 and m2 triggers, by rank, and vetoes, by code
+    - triggered entries
+    - triggered entries per day (maximum and distribution)
+    - size factors of the triggered entries (1.0, 0.5, 0.25), counts only
+  triggered_entry: >
+    a minute at which the highest-ranked candidate with a live m1 or m2 trigger passes every veto, the risk-per-share
+    bounds, the room check and the size check (one share or more at its size factor in the US$600 book), counted
+    under the 4-a-day and 2-per-name caps. Repeat triggers in one name within 5 minutes count once. The one-position
+    limit and the day stop are not simulated: there are no exits
+  never: [an exit, an R, a P&L, a symbol, a price, a headline, a setup name]
+  go_rule: {triggered_entries_min: 8, sessions: 40, max_on_any_day: 4}
+  ladder:
+    step_1: HYP-0079 frozen.config_a
+    step_2: HYP-0079 frozen.config_b       # change >= +15%, relative volume >= 3x, room 1R; all else as step 1
+    procedure: >
+      run step 1 once. If it passes the go rule, step 1 is switched on. If not, run step 2 once on the same 40
+      sessions; if it passes, step 2 is switched on. If neither passes, nothing is switched on and the owner decides.
+      Each step is one pre-registered configuration run once; neither is re-run under this id
+    report_over: 60                        # more than 60 triggered entries at the chosen step: reported to the owner before the switch-on
+  results: research/experiments/EXP-0063-gap-hunter-v3-forward/results.json, counts and codes only, added with a dated note in README.md
+
+part_2:                             # forward, paper, on the Gap Hunter account
+  driver: python -m wt.live.runner_s
+  book: research/experiments/EXP-0051-sleeve-s-paper-book/config.yaml   # the book, limits, day stop (DEC-0066) and DEC-0086's day limits as DEC-0090 changes them
+  first_session: the first session the v3 code runs on the host after DEC-0090 is accepted and part 1 has passed
+  inputs:
+    snapshot: Alpaca whole-market snapshots each minute, SIP named on every request (DEC-0064)
+    bars: SIP one-minute bars from 04:00, extended hours included
+    float: data/edgar shares tables on the split basis (DEC-0085)
+    news: DEC-0081's store and DEC-0089's SEC reader (a size factor before 09:30 only)
+    assets: data/daily/assets.parquet names, for the foreign half size (DEC-0088 rule c)
+    journal: data/live/smallcap_journal.jsonl   # PRIVATE; on the host, never in git
+  counts_first:                     # reported every session from the first; no R read before too_few is passed
+    - candidate minutes; qualifying names per session
+    - per-name sole-blocker notes sole_<code> (v3) and v2_sole_<code> (v2's rules, counts only), summed by code
+    - triggers by rank and setup code; vetoes by code
+    - entries; orders sent, filled, cancelled unfilled, refused by the spread or size rule
+    - size factors of entries (1.0, 0.5, 0.25) and the news_size state behind them
+    - exits by kind (stop, quick fail, first target, trail, 10:30)
+  measures:
+    primary: mean R per closed trade, 95% bootstrap interval, sessions resampled, 10,000 resamples, seed 20261204 (HYP-0079)
+    too_few: {trades: 30, sessions: 20}   # no R is read before both are reached
+    verdict: positive when the interval's lower bound is above 0; negative when its upper bound is below 0; otherwise undecided, and the trial runs to 60 sessions, then is read once more
+    cost_haircut: DEC-0074's H1 and H2, reported beside paper R, gating nothing
+    execution:
+      - fill against the quote journaled at the decision, in cents and in R
+      - signals blocked, by blocker
+  stop_rule: DEC-0066 section 4 (-6R, the 30-trade bound, 2027-03-31), counted on HYP-0079 trades only, from the switch-on date
+
+reports:
+  never: [a setup name, a headline, a catalyst category, a symbol]   # AGENTS.md data classes; trials are named by id
