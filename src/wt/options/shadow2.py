@@ -15,6 +15,9 @@ One arm so far:
      below the fill: it closes with the control. Midpoint above: a **unit**, managed from then on by the control's
      exits with the time stop judged at the midpoint, every exit priced at the bid read at the poll it fires on.
   3. No fresh quote or no ask at that decision: it closes with the control and is counted `unknown`, never a unit.
+  4. A unit whose control is still open (its time-stop order not filled) and then takes a safety exit
+     (`wt.options.shadow.SAFETY_EXITS`, DEC-0079 point 2) stops managing itself and closes with the control, at the
+     control's exit price, as `with-control:<reason>`.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ from typing import Any
 from wt.options.regime import Bar, Tape
 
 ARMS2 = ("time_mid",)
-TRADE_EVENTS = frozenset({"filled", "split", "breakeven", "closed"})
+TRADE_EVENTS = frozenset({"filled", "split", "breakeven", "safety", "closed"})
 SPLITS = ("", "unit", "with-control", "unknown")
 
 
@@ -53,6 +56,7 @@ class Mirror:
     split_mid: float | None = None
     control_reason: str = ""        # the control's first exit decision's reason (any reason, kept for the counts)
     control_exit_fill: float | None = None
+    control_safety: str = ""        # a unit's control took a safety exit after the split: close with the control
     breakeven: bool = False
     breakeven_at: str = ""
     best_bid: float | None = None
@@ -201,24 +205,37 @@ class Book2:
             out.append(self._rec("split", v, now))
         return out
 
+    def control_safety(self, trade_id: str, reason: str, now: dt.datetime) -> list[dict[str, Any]]:
+        """The still-open control decided a safety exit after the split (DEC-0079 point 2): each open unit of the
+        trade stops managing itself and waits to close with the control. Only the first such reason counts."""
+        out: list[dict[str, Any]] = []
+        for v in self.mirrors(trade_id):
+            if v.split != "unit" or v.control_safety:
+                continue
+            v.control_safety = reason
+            out.append(self._rec("safety", v, now))
+        return out
+
     def control_closed(self, trade_id: str, reason: str, price: float | None,
                        now: dt.datetime) -> list[dict[str, Any]]:
         """The control's trade was booked closed (or unresolved): every virtual contract that has not become a unit
-        closes with it, at the control's price, or at its own last bid if the control has none."""
+        closes with it, at the control's price, or at its own last bid if the control has none. A unit closes with it
+        too if the control took a safety exit after the split, named by that safety reason."""
         out: list[dict[str, Any]] = []
         for v in self.trades:
             if v.paired != trade_id:
                 continue
             if v.control_exit_fill is None and price is not None:
                 v.control_exit_fill = price
-            if v.state != "open" or v.split == "unit":
+            if v.state != "open" or (v.split == "unit" and not v.control_safety):
                 continue
             if not v.control_reason:
                 v.control_reason = reason
+            why = v.control_safety or reason or "unknown"
             if price is not None:
-                out.append(self._close(v, f"with-control:{reason or 'unknown'}", price, now))
+                out.append(self._close(v, f"with-control:{why}", price, now))
             else:
-                out.append(self._close(v, f"with-control:{reason or 'unknown'}:last-bid", v.last_bid, now))
+                out.append(self._close(v, f"with-control:{why}:last-bid", v.last_bid, now))
         return out
 
     # ---- each poll ---------------------------------------------------------------------------
@@ -234,7 +251,7 @@ class Book2:
             if bid is not None:
                 v.last_bid = bid
                 v.best_bid = max(v.best_bid or bid, bid)
-            if v.split != "unit":
+            if v.split != "unit" or v.control_safety:
                 continue
             be = float(self.exits["breakeven_after_pct"])
             if not v.breakeven and v.best_bid is not None and v.best_bid >= v.fill * (1 + be / 100) - 1e-9:

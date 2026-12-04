@@ -959,6 +959,8 @@ class Runner:
         done = self.oms.exit_now(p, reason)
         if len(tries) == 1 and self.book2 is not None:   # the control's first exit decision: the DEC-0079 split
             self.arms2_guard("decided", self.arms2_decided, p, reason, now)
+        elif reason in shadow.SAFETY_EXITS and self.book2 is not None:   # a later safety exit: units close with it
+            self.arms2_guard("safety", self.arms2_safety, p, reason, now)
         if done:
             self.finish(p)
             return
@@ -1567,6 +1569,10 @@ class Runner:
         fresh = seen is not None and seen[2] == now
         bid, ask = (seen[0], seen[3]) if fresh and seen is not None else (None, None)
         self.arms2_write(self.book2.control_decided(p.trade_id, reason, bid, ask, fresh, bool(p.breakeven), now))
+
+    def arms2_safety(self, p: OptionPlan, reason: str, now: dt.datetime) -> None:
+        assert self.book2 is not None
+        self.arms2_write(self.book2.control_safety(p.trade_id, reason, now))
 
     def arms2_control_closed(self, p: OptionPlan) -> None:
         assert self.book2 is not None

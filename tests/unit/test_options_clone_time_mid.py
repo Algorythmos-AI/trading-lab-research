@@ -8,6 +8,7 @@ import datetime as dt
 import json
 import subprocess
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ import test_options_clone_research_arms as tra
 import yaml
 
 from wt.live import runner_o
-from wt.options import shadow2
+from wt.options import shadow, shadow2
 from wt.options import time_mid_verdict as tv
 from wt.options.regime import NEW_YORK, Bar, Tape
 
@@ -189,6 +190,91 @@ def test_a_unit_split_after_the_controls_breakeven_keeps_its_stop_at_the_fill():
 
 
 # ---------------------------------------------------------------- restarts
+def open_unit(bk: shadow2.Book2) -> None:
+    """A unit whose control is still open: its time-stop order has not filled."""
+    filled(bk)
+    bk.control_decided("2026-10-19-O-1", "time", 0.99, 1.03, True, False, at("10:31"))
+
+
+@pytest.mark.parametrize("reason", sorted(shadow.SAFETY_EXITS))
+def test_a_safety_exit_of_the_still_open_control_closes_the_unit_with_the_control(reason):
+    bk = book()
+    open_unit(bk)
+    (rec,) = bk.control_safety("2026-10-19-O-1", reason, at("10:33"))
+    assert rec["event"] == "safety" and rec["control_safety"] == reason and rec["state"] == "open"
+    assert bk.step(at("10:34"), {SYM: (0.70, 0.74)}, {}, {}) == []          # its own premium stop no longer fires
+    assert bk.control_safety("2026-10-19-O-1", "kill", at("10:35")) == []   # the first safety reason stands
+    (rec,) = bk.control_closed("2026-10-19-O-1", "time", 0.72, at("10:36"))
+    assert rec["exit_reason"] == f"with-control:{reason}" and rec["exit_fill"] == 0.72
+    assert rec["rop"] == rec["control_rop"]
+
+
+def test_a_safety_exit_closes_the_unit_at_its_last_bid_when_the_control_has_no_price():
+    bk = book()
+    open_unit(bk)
+    assert bk.step(at("10:32"), {SYM: (0.98, 1.04)}, {}, {}) == []          # mid 1.01: still open
+    bk.control_safety("2026-10-19-O-1", "blind", at("10:33"))
+    (rec,) = bk.control_closed("2026-10-19-O-1", "", None, at("10:40"))
+    assert rec["exit_reason"] == "with-control:blind:last-bid" and rec["exit_fill"] == 0.98
+
+
+def test_a_safety_exit_touches_only_units():
+    bk = book()
+    filled(bk)
+    assert bk.control_safety("2026-10-19-O-1", "day-loss", at("10:28")) == []   # before the split
+    bk2 = book()
+    filled(bk2)
+    bk2.control_decided("2026-10-19-O-1", "time", 0.97, 0.99, True, False, at("10:31"))   # mid at the fill
+    assert bk2.control_safety("2026-10-19-O-1", "day-loss", at("10:33")) == []
+
+
+def test_a_restart_after_a_safety_exit_keeps_the_unit_waiting_for_the_control():
+    bk = book()
+    recs: list[dict[str, Any]] = []
+    recs += filled(bk)
+    recs += bk.control_decided("2026-10-19-O-1", "time", 0.99, 1.03, True, False, at("10:31"))
+    recs += bk.control_safety("2026-10-19-O-1", "stock-feed-stalled", at("10:33"))
+    again = book()
+    again.restore(recs)
+    (v,) = again.trades
+    assert v.control_safety == "stock-feed-stalled" and v.state == "open"
+    assert again.step(at("10:34"), {SYM: (0.70, 0.74)}, {}, {}) == []
+    (rec,) = again.control_closed("2026-10-19-O-1", "time", 0.71, at("10:35"))
+    assert rec["exit_reason"] == "with-control:stock-feed-stalled"
+
+
+def test_the_runner_tells_the_second_book_of_a_later_safety_exit_only():
+    calls: list[tuple[str, str]] = []
+
+    class Oms:
+        def exit_now(self, p: Any, reason: str) -> bool:
+            return False
+
+        def note(self, p: Any, what: str) -> None:
+            pass
+
+    class Fake:
+        def __init__(self) -> None:
+            self.exit_tries: dict[str, list[dt.datetime]] = {}
+            self.paged_exit: set[str] = set()
+            self.oms = Oms()
+            self.book2 = object()
+
+        def page(self, *a: Any) -> None:
+            pass
+
+        def arms2_guard(self, name: str, fn: Any, p: Any, reason: str, now: dt.datetime) -> None:
+            calls.append((name, reason))
+
+        arms2_decided = arms2_safety = None
+
+    p = types.SimpleNamespace(trade_id="2026-10-19-O-1", side="call")
+    f = Fake()
+    for i, reason in enumerate(["time", "retry", "time", "day-loss"]):
+        runner_o.Runner.exit(f, p, reason, at("10:31", i))   # type: ignore[arg-type]
+    assert calls == [("decided", "time"), ("safety", "day-loss")]
+
+
 def test_a_restart_restores_the_book_and_ignores_other_rows():
     bk = book()
     recs = filled(bk) + bk.control_decided("2026-10-19-O-1", "time", 0.99, 1.03, True, False, at("10:31"))
