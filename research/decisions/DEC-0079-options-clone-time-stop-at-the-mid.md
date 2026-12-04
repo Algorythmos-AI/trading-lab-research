@@ -123,6 +123,12 @@ Since then, before this note (2026-12-04): the counts in DEC-0084 (31 clone entr
 every window together), and the clone's code and records. No P&L, return, exit reason, quote or tape of any session
 was read for this note.
 
+**Seen after acceptance (added 2026-12-05, Sydney).** During a read-only host check on 2026-12-05 (Sydney), with
+every arm off and no arm row written, the author saw: the clone's end-of-session line for 2026-12-03 (its trade
+count and the day's result), that session's two trade lines up to the setup name, and the event times of the
+2026-12-04 session (entries, fills, a breakeven, closes), with no exit reason or price. A later record on the clone
+discloses this too.
+
 ## Not changed
 
 - `config/options_clone.yaml`: every key, including `research_arms` (still `enabled: false`, DEC-0059).
