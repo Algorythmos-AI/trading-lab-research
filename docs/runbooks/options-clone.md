@@ -22,6 +22,7 @@ Its numbers are frozen in `config/options_clone.yaml` and `config/risk.yaml` key
 | One plan file per trade | `var/options/plans/plan_<date>-O-<n>.json` |
 | Loss latches | `var/options/latches/{day,week,drawdown}` |
 | Log | `logs/paper_o_<YYYYMMDD>.log`; `journalctl -u wt-paper-o` shows only start and exit |
+| The second shadow book's virtual trades (DEC-0079 `time_mid`; rows with `arm: time_mid`, never orders) | `var/options/shadow/<date>.jsonl`, the same file as the DEC-0041 arms; counts only before the report: `.venv/bin/python scripts/options_clone_time_mid_verdict.py --state var/options` |
 | Account | The clone's own paper account when `APCA_CLONE_KEY_ID` / `APCA_CLONE_SECRET_KEY` are set (`sudo wt-set-secrets`), otherwise the second paper account beside your hand trades |
 
 ## The dashboard
@@ -40,6 +41,7 @@ Its numbers are frozen in `config/options_clone.yaml` and `config/risk.yaml` key
 | Allow entries again | `make unkill DESK=options` |
 | Clear a loss latch, after reading the day's trades | `make reset-options-latch KIND=day\|week\|drawdown REASON="..."` (refused while a session runs) |
 | Use the exact option feed after subscribing to Algo Trader Plus | `touch var/options/switches/opra` |
+| Turn on a second-book arm (DEC-0079 `time_mid`) | `research_arms.shadow2.<arm>.enabled: true` in `config/options_clone.yaml`, through a pull request and a release; `research_arms.enabled` stays `false` |
 | Stop sending orders at all (it still arms and journals) | `orders: off` in `config/options_clone.yaml`, through a pull request and a decision record |
 
 The option feed setting, `feeds.option` in `config/options_clone.yaml`, must be exactly `indicative` or `opra`, lower
