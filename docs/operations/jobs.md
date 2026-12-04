@@ -68,6 +68,12 @@ The table between the markers is generated from `JOBS`. If you change the schedu
   (an input missing at arming), `paper-s:scan-failed:<day>` (three bad scan minutes in a row), and per trade
   `paper-s:<kind>:<attempt>:<day>` for `exit-missed`, `exit-halted`, `exit-rejected`, `stop-unconfirmed` and
   `data-timeout`. A per-trade key never names the symbol and is resolved when the trade closes.
+- **`paper-s` under Gap Hunter v3** (HYP-0079, DEC-0090). The same session, with v3's `Rules` (`momentum.py`):
+  entries 07:00–10:00, flat by 10:30. A failed news read at arming never makes entries wait and does not page; each
+  name's buyout rule still fails closed while its own news is unread. Each Gap Hunter entry stores the trial it entered
+  under (`wt["trial"]` on the plan), and its `trade_closed` row carries that trial. So a position opened before a
+  switch-on and closed after it is journaled under the old trial, and never counts toward the new trial's stop rule
+  (`S.stop_rule.counts`). Plans saved before this key close under the session's trial.
 - **`paper-s` started after the close** (a restart once the market has closed) arms nothing and sends nothing. It
   still reads the account: each long position is journaled as `END_OF_DAY_NOT_FLAT` with `late_start` and whether a
   GTC stop of the desk's covers it, and pages `paper-s:not-flat`; each short is journaled the same way and pages

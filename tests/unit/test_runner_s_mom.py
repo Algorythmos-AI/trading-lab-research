@@ -786,3 +786,28 @@ def test_v3_a_failing_session_news_probe_never_blocks_entries(v3, monkeypatch):
     placed = one(rows, "entry_placed")
     assert placed["trial"] == "HYP-0079" and b.orders
     assert f"paper-s:news-down:{DAY.isoformat()}" not in [k for k, _, _ in sink.sent]
+
+
+def test_a_v2_plan_carried_into_a_v3_session_closes_under_its_own_trial(v3):
+    # A HYP-0076 position open across the switch-on is journaled HYP-0076 when it closes, so it never counts toward
+    # HYP-0079's stop rule (DEC-0066 note of 2026-12-04).
+    from wt.live.runner_s import MomPlan, Store
+    tid = f"{DAY}-S-ABC-1"
+    preload({"event": "entry_filled", "trade_id": tid, "symbol": "ABC", "qty": 20, "price": 5.70, "code": "m1"})
+    Store().save(MomPlan(date=str(DAY), strategy="S", symbol="ABC", qty=20, trigger=5.69, limit=5.75, stop=5.62,
+                         target=0.0, attempt=1, filled_qty=20, avg_entry=5.70, exit_fill_price=5.60,
+                         state="closed", exit_reason="stop", entry_counted=True, code="m1",
+                         wt={"trial": "HYP-0076"}))
+    run_with(tape_of({"ABC": m1_day([(5.72, 6.05, 5.71, 6.02, 80_000)])}))
+    rows = journal(v3)
+    assert one(rows, "armed")["trial"] == "HYP-0079"
+    assert one(rows, "trade_closed")["trial"] == "HYP-0076"
+
+
+def test_a_v3_entry_records_its_trial_on_the_plan(v3):
+    after = [(5.80, 6.05, 5.90, 6.02, 80_000), (6.02, 6.15, 6.00, 6.12, 60_000), (6.12, 6.14, 5.95, 5.97, 60_000)]
+    tape = tape_of({"ABC": m1_day(after)})
+    tape.news = []
+    session(tape)
+    rows = journal(v3)
+    assert one(rows, "trade_closed")["trial"] == "HYP-0079"
