@@ -349,3 +349,14 @@ closed (DEC-0076 note of 2026-12-02) and HYP-0070 stays paused.
   `since` date stays, because no HYP-0076 trade can be journaled before then.
 - It takes effect once released to `main`, deployed, and the units reinstalled (the 06:50 New York start).
 
+### 2026-12-04: HYP-0079 (Gap Hunter v3) is switched on in place of HYP-0076
+
+The owner decided on 2026-12-04 that Gap Hunter v3 (DEC-0090) replaces v2, once EXP-0063 part 1 passed its go rule.
+It passed at step 1 (EXP-0063 README note of 2026-12-04). `S.switched_on` is `[HYP-0079]`. HYP-0076 closes,
+superseded, with no verdict (DEC-0090).
+
+- The book, its limits and the day stop are this record's, unchanged.
+- The stop rule (section 4) counts only HYP-0079's closed trades from 2026-12-04:
+  `S.stop_rule.counts: {trial: HYP-0079, since: 2026-12-04}`. HYP-0076's trades (there are none) no longer count.
+  The numbers stay: −6.0R, 30 trades, 2027-03-31.
+- It takes effect once released to `main` and deployed. The units do not change.

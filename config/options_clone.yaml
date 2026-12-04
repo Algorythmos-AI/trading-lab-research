@@ -151,3 +151,13 @@ research_arms:
     reclaim_fast:               # HYP-0047
       sweep_min_atr: 0.25
     max_entries_per_day: 5      # per trap / reclaim arm; one virtual position per arm at a time
+  # DEC-0079: the second shadow book (wt.options.shadow2), built from this sub-block alone; `enabled` above stays
+  # false and the DEC-0041 book stays off. Each arm has its own switch, off until the owner turns it on by a config
+  # pull request and a release; its window starts at the first session it books (never backfilled).
+  shadow2:
+    time_mid:                   # HYP-0073 (EXP-0055): the 5-minute time stop judged at the quote's midpoint
+      enabled: false
+    trail_next:                 # HYP-0080 (EXP-0064, DEC-0091): past the control's profit exit, trail on the 2-minute EMA9
+      enabled: false
+    or_reclaim:                 # HYP-0081 (EXP-0064, DEC-0091): a reclaim of the opening range's low, calls only
+      enabled: false

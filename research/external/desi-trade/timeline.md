@@ -19,7 +19,8 @@ mix accounts (personal, prop, options, futures). The market column is his own de
 | 2026-08 | rally, earnings season | size increased; a -$14k loss in chop; large swing gains | -$14.1k day; +$63k day on swings | 2087235306764505259, 2084666514674778241 |
 | 2026-09 | consolidation, then breakout | returned to futures with $25k; break and retest | +$36.9k for September | 2105389306038657089 |
 | 2026-10 | volatile, two-way | futures B&R, Reclaim Ripper, trap fades; one and done | +$50k since the September deposit | 2107194409091756320, 2115877543035244691 |
-| 2026-11 | sell-off in tech | bought long-term positions into the fall; not yet convinced of a bottom | open | 2118035503119573503, 2118115178726432860 |
+| 2026-11 | sell-off in tech; /NQ red for the year below the 2026 opening price, then a bounce that held that price | bought long-term positions into the fall and held through a -$60k day; options once (5th), then only futures day trades (/NQ /ES /GC /YM) on prop accounts: reclaims of major levels (July lows, the year's open, the first candle's low), walking away after a win; a few share swings | $1.7k of prop evaluations turned into $9.1k of payouts and a $12.4k live account | 2118380538495217757, 2119846311776137596, 2123847597647450149, 2124904751330648371, 2126409239937650761 |
+| 2026-12 (1st to 3rd) | bounce off the July lows and the 20DMA on /NQ | futures reclaims on /NQ and /YM; closed a share swing near target | live account near $20k | 2128102498422366656, 2128159981442576393, 2128678368266928357 |
 
 ## What the pattern says
 
@@ -27,3 +28,5 @@ mix accounts (personal, prop, options, futures). The market column is his own de
   between them; the market did.
 - After each bad period he cut size and trades per day before adding back (November 2025, March 2026).
 - When the market trends for weeks, holding longer earns more than scalping (May 2026).
+- From mid-November 2026 his day trades are futures on prop accounts, not options: in a falling market he traded
+  reclaims of a few major levels and stopped after a win (2125622744817471732, 2122401859243487592).

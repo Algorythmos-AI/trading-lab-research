@@ -1,0 +1,70 @@
+id: HYP-0079
+trial: "GAP-HUNTER-V3"
+family: S                       # the stock desk's paper book (DEC-0066): forward-only paper trials, counted apart from the global 87; total 6
+spec: none                      # the rule is DEC-0090 "The rule (frozen)": DEC-0086 as amended by DEC-0088, with the v3 changes
+status: pre-registered          # DEC-0090 (ACCEPTED 2026-12-04; EXP-0063 part 1 passed at step 1, config_a). NOT blind: see DEC-0090 "Disclosure". No result of v2 or v3 was seen; no v2 P&L exists
+arm: paper                      # on the Gap Hunter account; switched on only after EXP-0063 part 1 passes its go rule
+statement: "On the DEC-0085 universe, trading the highest-ranked of the top three qualifying % gainers that has a trigger between 07:00 and 10:00 New York time with DEC-0090's two entries, exits, day limits and size factors in the US$600 book has positive mean R per closed trade after the fills the paper broker actually gives."
+rule: gap_hunter_v3             # DEC-0090 "The rule (frozen)"
+frozen:
+  configuration: a              # a, unless EXP-0063 part 1 fails a and passes b; the choice is recorded in a dated note in DEC-0090 before the switch-on
+  config_a:                     # ladder step 1
+    window: ["07:00", "10:00"]  # entries; no condition on the day's P&L
+    flat_by: "10:30"
+    price: [1.0, 20.0]
+    change_min: 0.20
+    rvol_min: 5.0
+    rvol_basis: same_window_prior_20_sessions_split_basis
+    unknown_rvol: {passes_when_volume_at_least: 2000000, size: 0.5}
+    volume_min: {before_0930: 300000, from_0930: 1000000}
+    float_max: 20000000
+    unknown_float: {rank: 1, rvol_min: 50.0, size: 0.5, with_unknown_rvol: fail}
+    leader: none                # DEC-0088 rule b removed: no sit-out
+    candidates: top_3_by_change
+    take: highest_ranked_with_trigger
+    spread_max: {pct: 0.015, cents_under_10: 0.10}
+    buyout: unchanged           # DEC-0081's buyout reading
+    offering: unchanged         # DEC-0086 scan rule 8
+    back_side: unchanged        # DEC-0086 scan rule 9
+    vwap: unchanged             # DEC-0086 scan rule 10 and the VWAP veto
+    news:                       # DEC-0088 rule d, now a size factor, not a gate
+      kind: size_factor
+      applies: before_0930      # from 09:30 there is no news condition, as in v2
+      fresh: dec0081_store_item_or_dec0089_sec_filing
+      hours: 24
+      size_fresh: 1.0
+      size_else: 0.5            # not fresh, or unknown; journaled
+      joins: single_half_size_state   # with first trade, after a loss and unknown float or RVOL; not compounded
+      foreign: multiplies       # DEC-0088 rule c unchanged: the least size stays 0.25
+    vetoes_removed: [macd]
+    vetoes_kept: [vwap, pullback_over_half_leg, topping_tail, red_volume_bar_15, extended_over_2atr_ema9, clock_0930]
+    room_min_rr: 1.5
+    room_level: daily_as_dec0088_rule_a
+    room_unknown: passes_journaled
+    m1: {leg: [three_higher_high_bars, ten_pct_off_swing_low, two_bar_leg_ten_pct], pullback_bars: [1, 3], pullback_volume: at_most_leg_mean}
+    m2: {touches_min: 1, touches_lookback_bars: 10}
+    risk_per_share: {min: 0.03, max_pct: 0.05}
+    size_risk: worst_fill
+    risk_budget: 0.010
+    book_usd: 600
+    entries_per_day: 4
+    entries_per_name: 2
+    positions_max: 1
+    give_back: unchanged        # DEC-0086 day limit kept
+    day_stop: {losers: 3, r: -2.0}   # DEC-0066 section 3
+    exits: unchanged            # DEC-0086 "Exits", with the time exit at 10:30
+    foreign_size: 0.5
+  config_b:                     # ladder step 2: config_a with these three values only
+    change_min: 0.15
+    rvol_min: 3.0
+    room_min_rr: 1.0
+  unit: closed_trade
+  measure: mean_R
+  interval: [2.5, 97.5]
+  resample_unit: session
+  resamples: 10000
+  seed: 20261204
+  too_few: {trades: 30, sessions: 20}
+  stop_rule: {as: DEC-0066 section 4, cum_r: -6.0, bound_at_trades: 30, date: "2027-03-31", counted_on: HYP-0079 trades from the switch-on date}
+config: research/experiments/EXP-0063-gap-hunter-v3-forward/config.yaml
+evidence: {decision: DEC-0090, supersedes_rule_of: HYP-0076, counts: [EXP-0061-gap-hunter-v2-coverage-replay], experiments: [EXP-0063-gap-hunter-v3-forward]}

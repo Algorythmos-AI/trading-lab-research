@@ -35,15 +35,18 @@ S:
   # paused: a session runs one trial, and with more than one listed it places no entry.
   # HYP-0076 (Gap Hunter v2, DEC-0086 as amended by DEC-0088) switched on in place of HYP-0072 by the owner on
   # 2026-12-02 (DEC-0066 note of that date).
-  switched_on: [HYP-0076]
+  # HYP-0079 (Gap Hunter v3, DEC-0090) switched on in place of HYP-0076 on 2026-12-04, after EXP-0063 part 1 passed
+  # its go rule (DEC-0066 and DEC-0090 notes of that date). The step traded is momentum.V3_STEP.
+  switched_on: [HYP-0079]
   # The stop rule (DEC-0066 section 4), on sleeve S's own journal.
   stop_rule:
     decision: DEC-0066
     cum_r_max_loss: -6.0
     review_at_trades: 30
     stop_date: 2027-03-31
-    # Only HYP-0076's closed trades from its switch-on date count (DEC-0066 note of 2026-12-02, "Count v2 only").
-    counts: {trial: HYP-0076, since: 2026-12-02}
+    # Only the switched-on trial's closed trades from its switch-on date count (DEC-0066 notes of 2026-12-02 and
+    # 2026-12-04; DEC-0090 "The stop rule").
+    counts: {trial: HYP-0079, since: 2026-12-04}
   execution_stops:               # DEC-0073 section 1: faults that latch the desk across sessions (wt.risk.execution_stops)
     decision: DEC-0073
     unprotected_polls: 2          # X3: polls in a row with no resting stop
