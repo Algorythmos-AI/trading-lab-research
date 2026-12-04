@@ -122,3 +122,16 @@ Then add the switch date to this record as a dated note.
 - **Not seen:** any Gap Hunter or round-3 result computed on a corrected pool.
 
 ## Dated notes
+
+### 2026-12-03: switch date
+
+The switch date is **2026-12-03** (the New York session of that date). The host runs Release #796 (main
+`026a5fae`), which carries #779. Before that session the owner ran, in order:
+- the asset refresh (`wt-universe-refresh`, 2026-12-03 00:20 UTC);
+- the backfill (`scripts/backfill_daily.py`, finished just before the rebuild);
+- the EDGAR rebuild (`python -m wt.data.edgar`, 01:38 UTC).
+
+An EDGAR rebuild also ran between the refresh and the backfill; the last one, after the backfill, is the one in force.
+Counts only: 5,324 active names in the stock universe, 1,008 of them new to the daily history (all 1,008 returned
+bars), 155,146 share-count rows over 10,151 CIKs. The note in DEC-0010 carries the same date.
+

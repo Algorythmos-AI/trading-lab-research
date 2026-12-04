@@ -1,7 +1,10 @@
 # DEC-0087: Two shadow arms beside Gap Hunter v2, rank 1 only and no MACD veto, judged against a simulated control
 
-- **Status: PROPOSED on 2026-12-02.** The owner accepts it by merging the pull request that changes this line to
-  ACCEPTED. Until then nothing in it is built, switched on or counted.
+- **Status: WITHDRAWN on 2026-12-03.** The owner withdrew it on 2026-12-03, asked directly (accept, leave it
+  proposed, or close it). Nothing below was built or run, and its two trials are never spent: family S stays at its
+  count in force (the `DEC-0087` row of `config/trial_registry.yaml` is marked `withdrawn`). The reason is under
+  "Withdrawn" at the end.
+- **Was:** proposed on 2026-12-02 (#787).
 - **What it settles:** two variants of DEC-0086's rule that are recorded in shadow beside HYP-0076, the simulator
   they are recorded with, and how each is judged.
 - **What it changes:** nothing that trades. HYP-0076 keeps trading DEC-0086 exactly as frozen. The arms place,
@@ -139,3 +142,29 @@ with a dated note here.
 - **Not seen:** any result of DEC-0086's rule or of either variant, on any data. HYP-0076 has not run a session.
 
 ## Dated notes
+
+## Withdrawn (2026-12-03)
+
+Withdrawn before HYP-0076's first session; no result of HYP-0076, of either arm or of the control was seen. The
+reasons come from EXP-0061's counts only (no P&L) and from the records:
+
+1. **Nothing measured says the arms can reach their minimums in time.** EXP-0061 records 489 minutes with a
+   candidate out of 23,757 scanned (2.1%) over 157 sessions, but not how many sessions had one, and on the source
+   trader's own names no name was both ranked and triggered (0 of 242). A candidate minute is not a trade, so the
+   replay gives no trade rate to plan on. Each arm and the control need 30 closed trades, and the 60-session second
+   read and DEC-0066's 2027-03-31 date stop bound the time. Building a simulator for a comparison with no evidence it
+   can be read is the wrong order; HYP-0076's own journal will give that rate.
+2. **Both arms change a step after the gate that binds.** Most of the source trader's in-window names fail the scan
+   before ranking or the MACD veto act (first-fail codes: the price and change prefilter 131 of 222, news 47 of 222),
+   and the leader check is noted on 19,120 of 23,757 minutes. Under DEC-0088 rule b, rank 1 is the leader, so the
+   rank-1 arm differs from the control only when the leader has no trigger while rank 2 or 3 does; in the replay no
+   session listed more than one name outside the source trader's own (7 such names in all). DEC-0088 rule e (the seeded MACD) already answers part of the no-MACD arm's reason.
+3. **Its text no longer matches the rule in force.** DEC-0088 redefined control K only. The arms, HYP-0077,
+   HYP-0078 and EXP-0060 still state "DEC-0086 as written", and the frozen simulator predates DEC-0088 rules g and h.
+   Building it would also put a three-book fill simulator inside the live sleeve-S runner.
+
+What replaces it is a counts-only reading of HYP-0076's own scan journal after 20 sessions (candidate sessions and
+minutes, the leader-failed minutes where another name qualified, triggers and veto codes, and a comparison with
+EXP-0061's replay artefacts), registered as its own experiment with no trial. A variant chosen from those counts,
+never from P&L, may then be proposed in a new record. The questions this record asked stay open for such a record.
+

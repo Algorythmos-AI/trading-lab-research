@@ -363,3 +363,116 @@ def test_unknown_foreign_classification_sizes_every_name_as_foreign():
     snaps = {"K": ss.MomSnap(6.5, 5.0, 6.49, 6.51)}
     res, _ = StubScanner(snaps, {"K": 5.0}, foreign=None).minute(pd.Timestamp(ts(DAY, "08:00")).to_pydatetime())
     assert [(c.symbol, c.foreign) for c in res.candidates] == [("K", True)]
+
+
+# ---- DEC-0089: the SEC reading of rule d, journaled beside the store's (shadow only) -------------------------------
+def subs(*filed):
+    """An SEC submissions JSON whose recent block holds (form, acceptance time UTC ISO) pairs."""
+    return {"filings": {"recent": {"form": [f for f, _ in filed], "acceptanceDateTime": [a for _, a in filed]}}}
+
+
+def reading(sym, fresh=False, last=6.5):
+    from wt.scanner import momentum as mom
+    return mom.Reading(symbol=sym, last=last, prev_close=4.0, volume=2e6, dollar_volume=1.3e7, rvol=20.0,
+                       float_shares=1e6, bid=6.49, ask=6.51, buyout=False, offering_recent=False, hod=last,
+                       hod_min=8 * 60, vwap=6.0, minute=8 * 60, fresh_news=fresh, foreign=False)
+
+
+class Res:
+    def __init__(self, candidates=()):
+        self.candidates, self.notes = tuple(candidates), {}
+
+
+def test_an_sec_news_form_in_the_window_is_news():
+    now = pd.Timestamp(ts(DAY, "08:00"))
+    since = now - pd.Timedelta(hours=24)
+    assert ss.sec_news_recent(subs(("6-K", ts(DAY, "07:30"))), since, now) is True
+    assert ss.sec_news_recent(subs(("6-K", ts(DAY, "08:01"))), since, now) is False        # after the minute
+    assert ss.sec_news_recent(subs(("6-K", ts(PREV, "07:59"))), since, now) is False       # 24 h + 1 min before
+    assert ss.sec_news_recent(subs(("10-Q", ts(DAY, "07:30"))), since, now) is False       # not a news form
+    assert ss.sec_news_recent({"filings": {}}, since, now) is None
+
+
+def test_the_shadow_counts_sec_beside_the_store_and_never_changes_the_rule():
+    now = pd.Timestamp(ts(DAY, "08:00")).to_pydatetime()
+    js = {1: subs(("8-K", ts(DAY, "07:00"))), 2: subs(), 3: subs(("6-K", ts(DAY, "06:00")))}
+    asked = []
+
+    def sec(cik):
+        asked.append(cik)
+        return js[cik]
+    sc = scanner(NewsRest(), cik_of={"A": 1, "B": 2, "C": 3, "D": None}.get, sec=sec, news_shadow=True)
+    readings = {"A": reading("A"), "B": reading("B", fresh=True), "C": reading("C", fresh=True), "D": reading("D")}
+    fresh = {"A": False, "B": True, "C": True, "D": False}
+    got = sc.news_shadow_notes(Res(), readings, fresh, now)
+    assert got == {"news_sole": 2, "news_sole_sec": 1, "news_shadow_sec_only": 1, "news_shadow_store_only": 1,
+                   "news_shadow_both": 1, "news_shadow_unknown": 1}
+    assert fresh == {"A": False, "B": True, "C": True, "D": False}                          # the rule's input is untouched
+    sc.news_shadow_notes(Res(), readings, fresh, now)
+    assert sorted(asked) == [1, 2, 3]                                                       # read once a minute at most
+
+
+def test_the_shadow_waits_for_no_entry_and_stops_at_its_cap():
+    now = pd.Timestamp(ts(DAY, "08:00")).to_pydatetime()
+    calls = []
+    sc = scanner(NewsRest(), cik_of=lambda s: ord(s), sec=lambda c: calls.append(c) or subs(), news_shadow=True)
+    fresh = {chr(65 + i): False for i in range(ss.MOM_SHADOW_READS + 3)}
+    readings = {s: reading(s) for s in fresh}
+    assert sc.news_shadow_notes(Res(candidates=[object()]), readings, fresh, now) == {
+        "news_sole": len(fresh), "news_shadow_skipped": len(fresh)}                        # a candidate: no SEC read
+    assert calls == []
+    got = sc.news_shadow_notes(Res(), readings, fresh, now)
+    assert len(calls) == ss.MOM_SHADOW_READS and got["news_shadow_skipped"] == 3 and got["news_shadow_neither"] == 10
+
+
+def test_the_shadow_is_off_from_0930_and_unless_asked():
+    late = pd.Timestamp(ts(DAY, "09:30")).to_pydatetime()
+    sc = scanner(NewsRest(), cik_of=lambda s: 1, sec=lambda c: subs(), news_shadow=True)
+    assert sc.news_shadow_notes(Res(), {"A": reading("A")}, {"A": False}, late) == {}
+    assert ss.MomScanner(NewsRest(), DAY, [PREV], ["A"], lambda: None).news_shadow is False  # replay and tests: off
+
+
+def test_a_shadow_failure_never_fails_the_scan():
+    from wt.scanner import momentum as mom
+    now = pd.Timestamp(ts(DAY, "08:00")).to_pydatetime()
+    res = mom.scan([reading("A")])
+
+    def boom(cik):
+        raise ValueError("not json")
+    odd = {"filings": {"recent": {"form": [["x"]], "acceptanceDateTime": [ts(DAY, "07:00")]}}}   # unhashable form
+    for sec in (boom, lambda c: odd):
+        sc = scanner(NewsRest(), cik_of=lambda s: 1, sec=sec, news_shadow=True)
+        got = sc.with_news_shadow(res, {"A": reading("A")}, {"A": False}, now)
+        assert got.notes == {**res.notes, "news_shadow_error": 1}
+        assert got.candidates == res.candidates and got.failed == res.failed and got.qualifying == res.qualifying
+    off = scanner(NewsRest(), cik_of=lambda s: 1, sec=boom)
+    assert off.with_news_shadow(res, {"A": reading("A")}, {"A": False}, now) is res
+
+
+def test_each_shadow_read_runs_under_its_budget():
+    from wt.data.alpaca import time_left
+    now = pd.Timestamp(ts(DAY, "08:00")).to_pydatetime()
+    seen = []
+    sc = scanner(NewsRest(), cik_of=lambda s: 1, sec=lambda c: seen.append(time_left()) or subs(), news_shadow=True)
+    sc.news_shadow_notes(Res(), {"A": reading("A")}, {"A": False}, now)
+    assert seen and seen[0] is not None and 0 < seen[0] <= ss.MOM_SHADOW_BUDGET_S
+
+
+def test_a_slow_shadow_read_is_not_waited_for(monkeypatch):
+    import threading
+    import time as _t
+    monkeypatch.setattr(ss, "MOM_SHADOW_BUDGET_S", 0.2)
+    now = pd.Timestamp(ts(DAY, "08:00")).to_pydatetime()
+    gate = threading.Event()
+
+    def slow(cik):
+        gate.wait(5)                                       # a body that trickles past the budget
+        return subs()
+    sc = scanner(NewsRest(), cik_of=lambda s: ord(s), sec=slow, news_shadow=True)
+    fresh = {"A": False, "B": False}
+    t0 = _t.monotonic()
+    got = sc.news_shadow_notes(Res(), {s: reading(s) for s in fresh}, fresh, now)
+    assert _t.monotonic() - t0 < 1.0 and got["news_shadow_skipped"] == 2
+    again = sc.news_shadow_notes(Res(), {s: reading(s) for s in fresh}, fresh, now)
+    assert again["news_shadow_skipped"] == 2                # the read still in flight: no second one is started
+    gate.set()

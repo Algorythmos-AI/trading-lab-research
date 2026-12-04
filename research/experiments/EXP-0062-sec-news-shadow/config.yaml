@@ -1,0 +1,28 @@
+# EXP-0062: SEC filings beside DEC-0081's store as Gap Hunter v2's fresh news (DEC-0089). Counts only, forward.
+experiment: EXP-0062
+decision: DEC-0089
+hypotheses: [HYP-0076]              # the trial whose rule d is shadowed; no hypothesis or trial of its own
+status: registered                  # registered 2026-12-04, before the shadow has run
+family: none                        # a measurement: config/trial_registry.yaml is untouched
+question: >
+  Before 09:30, how often does an SEC news filing call a name fresh where DEC-0081's store does not, and the reverse;
+  and how often is news the only rule holding a name back, with SEC calling it fresh?
+source: the mom_scan rows of data/live/smallcap_journal.jsonl on the host (journal counts only)
+start: the first session the release carrying DEC-0089's code runs on the host
+span: 20 sessions from the start, the sessions HYP-0076 is armed (a session not armed is not counted)
+measures:                           # sums over the span's scans before 09:30; counts only
+  both: news_shadow_both
+  sec_only: news_shadow_sec_only
+  store_only: news_shadow_store_only
+  neither: news_shadow_neither
+  unknown: news_shadow_unknown
+  skipped: news_shadow_skipped
+  sole: news_sole
+  sole_sec: news_sole_sec
+  error: news_shadow_error
+  also: the sessions and the scans with any sole_sec, so one name's minutes are not read as many names
+never_read: [pnl, r_, exit, outcome, realised, equity, virtual, "any price after the scan"]
+report: >
+  report.md and report.json beside this file, made once after the span by a counts script added in the report's pull
+  request. It states the counts above and nothing else. A switch of rule d's source is a separate record (DEC-0089
+  "What may follow").

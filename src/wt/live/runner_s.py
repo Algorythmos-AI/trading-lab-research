@@ -1569,7 +1569,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             refuse("no prior session in the market calendar")
         elif uni:
             mscan = scan_s.MomScanner(rest, day, prior_sessions, uni, clock, shares_asof=shares_asof, cik_of=cik_of,
-                                      foreign=mom_foreign())
+                                      foreign=mom_foreign(), news_shadow=True)
         lacking = [x for x in mom_missing if x != "news"]       # unreadable news has its own page, resolved on recovery
         if lacking and role != "shadow":
             pager.once_per_day("paper-s:v2-inputs", "Gap Hunter v2 armed with an input missing",

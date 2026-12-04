@@ -9,3 +9,6 @@ in `config.yaml`; it is frozen when DEC-0087 is accepted.
 - **Counts first.** No R is read before each arm has 30 closed trades and 20 sessions, and the control has 30
   closed trades.
 - **Reports:** carry ids, counts and statistics only. They never carry symbols, headlines or setup names.
+
+**Withdrawn on 2026-12-03** with DEC-0087, before any session: never built, run or read. The reasons are in
+DEC-0087, "Withdrawn".

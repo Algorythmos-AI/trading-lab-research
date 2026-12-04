@@ -95,3 +95,7 @@ From DEC-0085's switch date, the forward pools that round 3's trials read are bu
 
 Wherever a round-3 forward result is read, the sessions before and after the switch date are reported apart.
 Nothing frozen in this record changes.
+
+Dated note, 2026-12-03: DEC-0085's switch date is **2026-12-03**. Round 3's forward sessions up to and including
+2026-12-02 are on the old universe; those from 2026-12-03 are on the corrected one, and are reported apart.
+
