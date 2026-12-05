@@ -21,6 +21,7 @@ what each one carried. Read 2026-12-04.
 
 | Merged (UTC) | Pull request | Kind | `main` after |
 |---|---|---|---|
+| 2026-12-04 | #813 | release | `660b148c` |
 | 2026-12-04 | #803 | release | `368c3a66` |
 | 2026-12-02 | #796 | release | `026a5fae` |
 | 2026-12-02 | #788 | release | `4a6b1261` |
