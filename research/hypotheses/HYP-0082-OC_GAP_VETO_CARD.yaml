@@ -1,0 +1,13 @@
+id: HYP-0082
+trial: "OC-GAP-VETO-CARD"
+family: O                       # options desk (DEC-0028); counted in family O by DEC-0092 (55 of 56)
+status: pre-registered          # DEC-0092 (PROPOSED 2026-12-07, Sydney). NOT blind: see DEC-0092 "Disclosure"; forward only, no session before acceptance counts
+arm: tag                        # a subset of the control's own trades, split at the read: no order, no runtime code, the control unchanged
+statement: "Among the options clone's trades (both setups pooled) in the window, those in a name whose regular-hours open was already past its focus card (the 09:30 1-minute SIP bar's open above the card's ceiling, or below its floor) have a lower mean return on premium after fees than the rest. The ceiling is the card's breakout_above when present, else resistance.price; the floor is hold_above when present, else support.price, as dashboard/src/lib/focus-plan.ts reads the options edition's focus item. A trade in a name with no focus item that session (a standing, top-up or fallback name) or with no 09:30 bar is undetermined: counted apart, in neither group."
+rule: gap_veto_card         # the tag of DEC-0092 points 3 and 5; computed at the read from stored inputs, never written into the decision log
+frozen: {open: "open of the 09:30 regular-hours 1-minute SIP bar, adjustment none", ceiling: [breakout_above, resistance.price], floor: [hold_above, support.price], tagged: open_beyond_ceiling_or_floor, setups: pooled, undetermined: [no_focus_item, no_0930_bar], measure: mean_return_on_premium_after_fees, compared: rest_minus_tagged, interval: [2.5, 97.5], resample_unit: session, resamples: 10000, seed: 20261293, too_few: {trades_each_group: 30, sessions: 20}, window_ends_if_changed: [setups, gates, levels, names, day, exits, order, contract]}
+config: config/options_clone.yaml
+evidence: {decision: DEC-0092, experiments: [EXP-0066-options-clone-gap-veto], base: [HYP-0029, HYP-0030], stage2: DEC-0046}
+since: "the first session after DEC-0092 is accepted; never backfilled. Ends early, with whatever it has, if the control's setups, gates, levels, names, day, exits, order or contract section changes"
+close_without_verdict: "2027-09-30"
+falsified_if: "With at least 30 trades in each group (tagged and the rest) and 20 sessions: the lower end of the 95% bootstrap range of the difference in mean return on premium after fees, the rest minus the tagged trades, resampled by session, is at or below 0, or that difference is at or below 0 in either half of the trades taken in order. Fewer than 30 trades in either group by 2027-09-30 closes the trial with no verdict. A pass changes no rule: a veto built on it needs its own record and new trials, here and in any other desk."
