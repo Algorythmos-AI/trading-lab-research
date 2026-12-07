@@ -153,10 +153,10 @@ JOBS: dict[str, Job] = {j.name: j for j in (
     # ADR 0008: once an hour the host deploys the tip of main itself, when a deploy typed by the owner would be
     # accepted: gate open and staying open, main green and settled, nothing in the release that needs sudo. It
     # runs the same transaction as `wt-deploy deploy` and pages on every deploy. Minute 35: clear of both
-    # publishers and the notice. Inside a run no switch starts later than 25 minutes in, so the
-    # 50-minute deadline is never reached in the middle of one; systemd's limit also covers the wait for a deploy.
+    # publishers and the notice. Inside a run no switch starts later than 35 minutes in (the tests may take 30), so
+    # the 56-minute deadline is never reached in the middle of one; systemd's limit also covers the wait for a deploy.
     Job("deploy-auto", "com.wt.deploy-auto", 0, 0, ("-m", "wt.ops.deploy", "auto"), "backtest", "deploy_auto",
-        deadline_min=50, trading=False, interval_s=3600, preflight=False, calendars=("*:35:00 UTC",),
+        deadline_min=56, trading=False, interval_s=3600, preflight=False, calendars=("*:35:00 UTC",),
         what="Deploy the tip of main when the owner's own deploy would be accepted; dry without var/deploy/AUTO_ON",
         runtime_max_h=1.75),
     # The pipeline check: the radar, the options edition and its focus names verified against the tape and the option

@@ -50,10 +50,12 @@ Automated contributors never start a deploy and never create or remove `AUTO_ON`
    (`wt.ops.dashguard`, `deploy/contract-paths.txt`).
 6. **Stage (`--stage`).** The test suite runs on the target in a throwaway worktree with its own venv:
    - selection `-m "not replay"`;
-   - time limit 1800 s, or 1200 s for the automatic deploy.
+   - time limit 1800 s (`STAGE_TIMEOUT_S`); the automatic deploy gives the suite the same (`AUTO_STAGE_S`). Until this
+     change it was 1200 s, at which the host refused two releases in a row on 2026-12-07 while the owner's own deploy
+     passed the first of them.
    `wt-deploy` always stages. A local `make deploy` stages only with `STAGE=1`.
-7. **Automatic deploy only, after the tests and before the lock:** it checks that `AUTO_ON` is still there and that the run is under 25
-   minutes old (`go_on`).
+7. **Automatic deploy only, after the tests and before the lock:** it checks that `AUTO_ON` is still there and that the run is under 35
+   minutes old (`go_on`; `AUTO_SWITCH_BY_S`, the tests' limit plus five minutes of setup).
 8. **Switch, under the deploy lock.**
    1. Ask the gate again.
    2. Hold the non-gated jobs' locks for up to 120 s.
@@ -79,7 +81,8 @@ Automated contributors never start a deploy and never create or remove `AUTO_ON`
   - `src/wt/ops/{schedule,units,deploy,jobs,ci,window,locks,dashguard}.py`;
   - `src/wt/webull`.
   A comment change in one of these counts too.
-- No switch starts later than 25 minutes into the run (the job's deadline is 50 minutes).
+- No switch starts later than 35 minutes into the run (the job's deadline is 56 minutes, so 20 minutes stay for the
+  switch, its smoke test and the way back).
 - A release that waits more than 12 h is said once a day.
 
 Only the *job units* rendered from `JOBS` are compared with what is installed. A drift in a static unit or helper

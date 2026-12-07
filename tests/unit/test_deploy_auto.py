@@ -230,8 +230,13 @@ def test_the_ready_notice_steps_aside_only_for_an_automatic_deploy_that_is_on_an
 def test_the_job_is_hourly_never_gates_a_deploy_and_does_not_wait_for_itself(auto):
     j = JOBS[deploy.AUTO_JOB]
     assert not j.trading and not j.preflight and j.interval_s == 3600 and j.command == ("-m", "wt.ops.deploy", "auto")
-    # No switch starts later than 25 minutes in, and the tests' own limit here ends before that margin is spent.
-    assert deploy.AUTO_SWITCH_BY_S + 20 * 60 < (j.deadline_min or 0) * 60 and deploy.AUTO_STAGE_S <= deploy.AUTO_SWITCH_BY_S
+    # The tests get at least the owner's own limit (2026-12-07: at 1200 s the host refused two releases in a row; the
+    # owner's deploy passed the first), the switch may start only after that limit plus the setup, 20 minutes stay
+    # from there to the job's deadline for the switch itself, and the run ends inside its hourly slot.
+    assert deploy.AUTO_STAGE_S >= deploy.STAGE_TIMEOUT_S
+    assert deploy.AUTO_SWITCH_BY_S >= deploy.AUTO_STAGE_S + deploy.AUTO_SETUP_S and deploy.AUTO_SETUP_S >= 3 * 60
+    assert deploy.AUTO_SWITCH_BY_S + 20 * 60 < (j.deadline_min or 0) * 60 < 3600
+    assert deploy.AUTO_SWITCH_BY_S + 20 * 60 <= deploy.AUTO_MARGIN_MIN * 60                 # nor does the gate close mid-switch
     assert j.runtime_max_h * 3600 > (j.deadline_min or 0) * 60 + 30 * 60        # systemd's limit covers the wait for a deploy too
     from wt.ops.locks import job_lock
     with job_lock(deploy.AUTO_JOB) as mine:                                     # as the job runner holds it around the job
