@@ -142,7 +142,7 @@
       "calendars": [
         "*:35:00 UTC"
       ],
-      "deadline_min": 50,
+      "deadline_min": 56,
       "status": "active",
       "record": null
     },
