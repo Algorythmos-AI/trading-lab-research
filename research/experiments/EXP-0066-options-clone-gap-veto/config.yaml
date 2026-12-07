@@ -1,0 +1,35 @@
+# EXP-0066: a pre-open gap veto on the options clone, measured first as two tags on the control's own trades
+# (DEC-0092): a name whose open was already past its focus card, and a name that gapped a full ATR14 overnight.
+# Forward only, no virtual book, no runtime code: the tags are computed at the read from stored inputs.
+# Frozen with DEC-0092; a changed value is a new experiment.
+experiment: EXP-0066
+status: registered              # DEC-0092 ACCEPTED 2026-12-07 (Sydney; proposed 2026-12-07); no results file until the report
+decision: DEC-0092
+hypotheses: [HYP-0082, HYP-0083]
+trials: 2                       # family O: 54 -> 56 on DEC-0092's acceptance; the global count stays at 87
+question: >
+  Is a focus name whose regular-hours open has already left its card, or has gapped a full daily range overnight,
+  a worse name for the clone that day: do the clone's trades in such names return less on premium than the rest?
+driver: python -m wt.live.runner_o            # job paper-o; the control, unchanged; the tags are read later, not booked
+control: the clone's trials in force under config/options_clone.yaml (EXP-0050, DEC-0064), unchanged
+inputs:
+  trades: the control's trade_closed rows in the window (unresolved rows left out and counted)
+  open: the open of the 09:30 regular-hours 1-minute SIP bar of the stock, vendor history, adjustment none, fetched at the read
+  card: the options edition's focus item for the name and session (breakout_above or resistance.price; hold_above or support.price), from the dashboard's per-session edition copies (private Blob store, owner-only), the latest at or before the clone's names row
+  close_and_atr: the edition ticker's last.close and atr14 when the clone's names row says level_source edition, else wt.options.levels.levels_for on the same daily bars
+switches: none                  # nothing is switched on or off; no key of config/options_clone.yaml changes
+first_session: the first session after DEC-0092 is accepted
+window_ends_if_changed:
+  HYP-0082: [setups, gates, levels, names, day, exits, order, contract]
+  HYP-0083: [setups, gates, levels, names, day, exits, order, contract]
+measures:
+  HYP-0082: difference in mean return on premium after fees, the rest minus the tagged trades, 95% bootstrap interval, sessions resampled, 10000 resamples, seed 20261293
+  HYP-0083: difference in mean return on premium after fees, the rest minus the tagged trades, 95% bootstrap interval, sessions resampled, 10000 resamples, seed 20261294
+  counted_not_tested:
+    - trades undetermined for a corporate action on the session (HYP-0083)
+    - sessions in the window; control trades; trades tagged by each tag; trades undetermined for each tag and why
+    - per session, the count of focus names whose open was past the card, and whose gap was at or above 1.0 ATR14 (names, not trades)
+before_the_report: counts only; no return, P&L or difference of either group is read or shown
+close_without_verdict: "2027-09-30"
+reports:
+  never: [a setup's source, a headline, prose from research/specs or research/external]   # AGENTS.md data classes; trials are named by id
