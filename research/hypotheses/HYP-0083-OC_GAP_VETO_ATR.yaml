@@ -1,7 +1,7 @@
 id: HYP-0083
 trial: "OC-GAP-VETO-ATR"
-family: O                       # options desk (DEC-0028); counted in family O by DEC-0092 (56 of 56)
-status: pre-registered          # DEC-0092 (PROPOSED 2026-12-07, Sydney). NOT blind: see DEC-0092 "Disclosure"; forward only, no session before acceptance counts
+family: O                       # options desk (DEC-0028); counted in family O by DEC-0092 (56)
+status: pre-registered          # DEC-0092 (ACCEPTED 2026-12-07, Sydney; proposed 2026-12-07). NOT blind: see DEC-0092 "Disclosure"; forward only, no session before acceptance counts
 arm: tag                        # a subset of the control's own trades, split at the read: no order, no runtime code, the control unchanged
 statement: "Among the options clone's trades (both setups pooled) in the window, those in a name that gapped a full daily range overnight (the 09:30 1-minute SIP bar's open at least 1.0 ATR14 away from the prior session's close, in either direction) have a lower mean return on premium after fees than the rest. The prior close and ATR14 are the ones the clone's levels were built from that session: the options edition's ticker (last.close, atr14) when the clone's names row says the levels came from the edition, else wt.options.levels.levels_for on the same daily bars. A trade in a name with no 09:30 bar, or whose prior close or ATR14 cannot be read, or with a forward or reverse split or a cash dividend whose ex-date is the session (the vendor's corporate-actions announcements), is undetermined: counted apart, in neither group. The 1.0 is this trial's own number, set before any session was read; it does not set Stage 2's gap limits (DEC-0046), which a dated amendment freezes from status frequencies."
 rule: gap_veto_atr          # the tag of DEC-0092 points 4 and 5; computed at the read from stored inputs, never written into the decision log

@@ -1,10 +1,10 @@
 # DEC-0092: a pre-open gap veto on the options clone, measured first as two tags on the control's own trades
 
-- **Status: PROPOSED on 2026-12-07 (Sydney).** The owner asked for this draft in chat on 2026-12-07, after a review of
-  the pre-open flow (the four focus names are picked after the prior close and nothing re-decides them before the
-  open). It becomes ACCEPTED when the owner merges the pull request that changes this line and flips the registry
-  row to `accepted`. Acceptance registers the experiment and starts the window; it starts no job and switches
-  nothing on.
+- **Status: ACCEPTED on 2026-12-07 (Sydney).** approved_by: owner. Proposed on 2026-12-07 (Sydney; #823), after the
+  owner asked for the draft in chat following a review of the pre-open flow (the four focus names are picked after the
+  prior close and nothing re-decides them before the open); accepted by the owner's merge of the pull request that
+  changed this line and flipped the registry row to `accepted`. Acceptance registers the experiment and starts the
+  window at the next session; it starts no job and switches nothing on.
 - **NOT blind.** It was written after the author had read figures about gaps on the owner's discretionary cards and
   counts of the control it is measured beside. What was seen is listed in "Disclosure". No session up to and
   including the one of the acceptance counts.

@@ -3,7 +3,7 @@
 # Forward only, no virtual book, no runtime code: the tags are computed at the read from stored inputs.
 # Frozen with DEC-0092; a changed value is a new experiment.
 experiment: EXP-0066
-status: registered              # DEC-0092 PROPOSED 2026-12-07 (Sydney); no results file until the report
+status: registered              # DEC-0092 ACCEPTED 2026-12-07 (Sydney; proposed 2026-12-07); no results file until the report
 decision: DEC-0092
 hypotheses: [HYP-0082, HYP-0083]
 trials: 2                       # family O: 54 -> 56 on DEC-0092's acceptance; the global count stays at 87

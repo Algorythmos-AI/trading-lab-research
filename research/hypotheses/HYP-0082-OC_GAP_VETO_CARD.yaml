@@ -1,7 +1,7 @@
 id: HYP-0082
 trial: "OC-GAP-VETO-CARD"
-family: O                       # options desk (DEC-0028); counted in family O by DEC-0092 (55 of 56)
-status: pre-registered          # DEC-0092 (PROPOSED 2026-12-07, Sydney). NOT blind: see DEC-0092 "Disclosure"; forward only, no session before acceptance counts
+family: O                       # options desk (DEC-0028); counted in family O by DEC-0092 (56)
+status: pre-registered          # DEC-0092 (ACCEPTED 2026-12-07, Sydney; proposed 2026-12-07). NOT blind: see DEC-0092 "Disclosure"; forward only, no session before acceptance counts
 arm: tag                        # a subset of the control's own trades, split at the read: no order, no runtime code, the control unchanged
 statement: "Among the options clone's trades (both setups pooled) in the window, those in a name whose regular-hours open was already past its focus card (the 09:30 1-minute SIP bar's open above the card's ceiling, or below its floor) have a lower mean return on premium after fees than the rest. The ceiling is the card's breakout_above when present, else resistance.price; the floor is hold_above when present, else support.price, as dashboard/src/lib/focus-plan.ts reads the options edition's focus item. A trade in a name with no focus item that session (a standing, top-up or fallback name) or with no 09:30 bar is undetermined: counted apart, in neither group."
 rule: gap_veto_card         # the tag of DEC-0092 points 3 and 5; computed at the read from stored inputs, never written into the decision log

@@ -1,7 +1,7 @@
 # EXP-0066: a pre-open gap veto on the options clone, measured first as two tags
 
-- Decision: DEC-0092 (PROPOSED 2026-12-07, Sydney). Trials: HYP-0082 OC-GAP-VETO-CARD and HYP-0083 OC-GAP-VETO-ATR,
-  family O (55 and 56 once accepted).
+- Decision: DEC-0092 (ACCEPTED 2026-12-07, Sydney; proposed 2026-12-07). Trials: HYP-0082 OC-GAP-VETO-CARD and HYP-0083
+  OC-GAP-VETO-ATR, family O (55 and 56).
 - **Design only.** Nothing here is a result. No tag has been computed on any session, no verdict script exists, and
   no clone trade's return has been read by gap state. Not blind in the sense of DEC-0091: what the author had seen
   before writing is in DEC-0092's "Disclosure"; no session up to and including the acceptance counts.
