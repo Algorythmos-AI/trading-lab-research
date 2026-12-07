@@ -10,10 +10,13 @@ Free plan facts (verified 2026-09-27, see research/decisions/DEC-0003):
 from __future__ import annotations
 
 import contextlib
+import re
+import sys
 import threading
 import time
 from collections import deque
 from typing import Iterable, Iterator
+from urllib.parse import urlsplit
 
 import pandas as pd
 import requests
@@ -23,6 +26,15 @@ from wt.data.feeds import require_feed
 
 DATA = "https://data.alpaca.markets"
 TRADING = "https://paper-api.alpaca.markets"
+
+_ROUTE_WORD = re.compile(r"^(v\d+(beta\d+)?|[a-z_-]+)$")   # an API route segment: a version or a lowercase word
+
+
+def _route(url: str) -> str:
+    """The URL's path alone, for a log line: no host, query or key, and every segment that is not a route word (a
+    symbol, an id) masked as `*`. A job log is PRIVATE and carries no symbol; the key never leaves the headers."""
+    return "/".join(p if not p or _ROUTE_WORD.match(p) else "*" for p in urlsplit(url).path.split("/"))
+
 
 _call = threading.local()
 
@@ -175,6 +187,13 @@ class AlpacaREST:
             if r.status_code == 429 or r.status_code >= 500:
                 ra = r.headers.get("Retry-After")
                 wait = float(ra) if ra and ra.replace(".", "").isdigit() else min(60, 2 ** attempt + 1)
+                if r.status_code == 429:
+                    # One line per 429 on stderr, which the jobs wrapper appends to the job's log: the count of 429s
+                    # a session saw is read from there (the QuantDesk P2 record's row B). Written before the deadline
+                    # check so a 429 the deadline cuts short is still counted, in one write so lines from the pool's
+                    # threads cannot merge. The path only: no host, query, symbol or key (see _route).
+                    print(f"alpaca: 429 on {_route(url)}; waiting {wait:g}s (attempt {attempt + 1}/{tries})\n",
+                          end="", file=sys.stderr, flush=True)
                 left(wait)
                 time.sleep(wait)
                 continue
