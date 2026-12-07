@@ -50,8 +50,9 @@ Automated contributors never start a deploy and never create or remove `AUTO_ON`
    (`wt.ops.dashguard`, `deploy/contract-paths.txt`).
 6. **Stage (`--stage`).** The test suite runs on the target in a throwaway worktree with its own venv:
    - selection `-m "not replay"`;
-   - time limit 1800 s (`STAGE_TIMEOUT_S`); the automatic deploy gives the suite the same (`AUTO_STAGE_S`). It was
-     1200 s until 2026-12-07, when the host refused two releases the owner then deployed by hand.
+   - time limit 1800 s (`STAGE_TIMEOUT_S`); the automatic deploy gives the suite the same (`AUTO_STAGE_S`). Until this
+     change it was 1200 s, at which the host refused two releases in a row on 2026-12-07 while the owner's own deploy
+     passed the first of them.
    `wt-deploy` always stages. A local `make deploy` stages only with `STAGE=1`.
 7. **Automatic deploy only, after the tests and before the lock:** it checks that `AUTO_ON` is still there and that the run is under 35
    minutes old (`go_on`; `AUTO_SWITCH_BY_S`, the tests' limit plus five minutes of setup).

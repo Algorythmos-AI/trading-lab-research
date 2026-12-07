@@ -85,8 +85,8 @@ the release. AGENTS.md rule 3 says a merge is a deploy where this is on, so ever
 
 The suite no longer takes ten minutes on the host: it runs single-process on the two-core machine and now needs more
 than twenty. On 2026-12-07 the automatic deploy refused two releases in a row at its own 1200 s limit, with nothing
-else competing for the CPU the second time, while the owner's `wt-deploy deploy` passed them at 1800 s. The limit
-was the only difference, so the automatic deploy now gives the suite the same 1800 s (`AUTO_STAGE_S` is
+else competing for the CPU the second time, while the owner's `wt-deploy deploy` passed the first of them at 1800 s.
+The limit was the only difference, so the automatic deploy now gives the suite the same 1800 s (`AUTO_STAGE_S` is
 `STAGE_TIMEOUT_S`). To keep the property in point 4, no switch starts later than 35 minutes into a run (the tests'
 limit plus five minutes for the fetch, the checks and the worktree) and the job's deadline is 56 minutes, so the
 twenty minutes for the switch, its smoke test and the way back are unchanged, and the gate's hour still covers it.
