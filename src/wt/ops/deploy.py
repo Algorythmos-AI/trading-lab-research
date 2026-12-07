@@ -558,8 +558,14 @@ TOKEN_KEY = "deploy-token"                # the once-a-day page for a refused Gi
 AUTO_ON = "AUTO_ON"                     # the owner's file in var/deploy/: without it a run only says what it would do
 AUTO_STATE = STATE_DIR / "deploy-auto.json"   # not in var/deploy/: every file there is read as a deploy's record
 AUTO_MARGIN_MIN = 60                    # the gate must still be open this long from now
-AUTO_STAGE_S = 1200.0                   # the tests' limit here; the owner's own deploy allows them longer
-AUTO_SWITCH_BY_S = 25 * 60.0            # no switch is started later than this into a run: the job's deadline is 50 min
+# The tests get the same time here as under the owner's own deploy: a suite that passes by hand must pass here. At
+# 1200 s the host refused two releases in a row on 2026-12-07; the owner's own deploy passed the first of them (the
+# suite runs single-process on the two-core host and needs more than 20 minutes).
+AUTO_STAGE_S = STAGE_TIMEOUT_S
+AUTO_SETUP_S = 5 * 60.0                 # before the tests: the fetch, the checks' read, the worktree and its venv
+# No switch is started later than this into a run, so the job's deadline (56 min, wt.ops.schedule) never falls in
+# the middle of one: 20 minutes stay for the quiesce, the venv sync, the smoke test and the way back.
+AUTO_SWITCH_BY_S = AUTO_STAGE_S + AUTO_SETUP_S
 AUTO_TRIES = 2                          # a target that failed here is tried once more, after AUTO_RETRY_H, then left
 AUTO_RETRY_H = 6
 AUTO_ALIVE_H = 3                        # the notice of ADR 0007 steps aside only for a job seen running this recently
