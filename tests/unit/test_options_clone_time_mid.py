@@ -17,6 +17,7 @@ import test_options_clone_research_arms as tra
 import yaml
 
 from wt.live import runner_o
+from wt.options import opening_range as orr
 from wt.options import shadow, shadow2
 from wt.options import time_mid_verdict as tv
 from wt.options.regime import NEW_YORK, Bar, Tape
@@ -57,11 +58,13 @@ def test_only_an_arm_switched_on_by_its_own_key_builds_the_book():
             shadow2.Book2("2026-10-19", [old], EX, FEE, at("15:10"))
 
 
-def test_the_repository_config_keeps_both_books_off_and_the_controls_hash():
+def test_the_repository_config_turns_on_time_mid_only_and_keeps_the_controls_hash():
     ra = RAW["research_arms"]
-    assert ra["enabled"] is False and ra["shadow2"] == {"time_mid": {"enabled": False},
+    assert ra["enabled"] is False and ra["shadow2"] == {"time_mid": {"enabled": True},      # owner, 2026-12-09
                                                         "trail_next": {"enabled": False},
                                                         "or_reclaim": {"enabled": False}}
+    assert shadow2.arms_on(ra["shadow2"]) == ("time_mid",)                   # read as on: True, not "true"
+    assert shadow2.arms_on(ra["shadow2"], (orr.ARM,)) == ()
     assert runner_o.control_config_hash(RAW) == "47c51234229b2842"          # the hash before the block was added
     assert runner_o.exits_order_hash(RAW) == tv.EXITS_ORDER                  # the window key frozen at acceptance
 
