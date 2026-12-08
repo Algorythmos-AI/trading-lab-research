@@ -488,7 +488,7 @@ class Runner:
                    plans_open=[p.trade_id for p in self.plans if p.active],
                    orders=self.cfg.get("orders"), feed=getattr(self.feeds, "feed", self.cfg["feeds"]["option"]),
                    stock_feed=getattr(self.feeds, "stock_feed", None))
-        hc.ping_async("wt-paper-o-armed", "", f"names {len(self.names)}")
+        hc.ping_async(ARMED_CHECK, "", f"names {len(self.names)}")
         self.publish()
 
     def arm_deadline(self) -> dt.datetime:
@@ -1790,6 +1790,25 @@ def take_lease(pager: Any, exits_only: str | None) -> str | None:
     return exits_only or "primary lease not held"            # the why stays in the journal, never a page or the site
 
 
+ARMED_CHECK = "wt-paper-o-armed"
+
+
+def armed_no_session(day: dt.date) -> None:
+    """A weekday with no session: tell the armed check so it does not page at its 10:00 alarm, but only when the
+    exchange calendar agrees with the hand-kept holiday list. A wrongly listed holiday must still page; a calendar
+    that cannot be read sends nothing, so the check pages as before."""
+    from wt.ops.window import load_sessions
+    sessions, exact = load_sessions(dt.datetime.combine(day, dt.time(12, 0), NEW_YORK), back=1, ahead=1)
+    if not exact:
+        write("armed_check", sent="none", why="calendar unreadable")
+    elif day in sessions:
+        write("armed_check", sent="fail", why="calendar disagree")
+        hc.ping(ARMED_CHECK, "fail", "calendar disagree: the exchange calendar has a session today")
+    else:
+        write("armed_check", sent="success", why="no session")
+        hc.ping(ARMED_CHECK, "", "no session today")
+
+
 def run(day: dt.date | None = None) -> int:
     """The production session. Exits 0 on a day with no session; non-zero only when it could not run."""
     from wt.brokers.alpaca_options_paper import AlpacaOptionsPaperBroker, keys
@@ -1800,11 +1819,13 @@ def run(day: dt.date | None = None) -> int:
     day = day or now.date()
     if not lv.is_session(day.isoformat()):
         write("no_session", session=day.isoformat())
+        armed_no_session(day)
         return 0
     k = keys()
     if k is None:
         write("not_configured")
         print("options clone: no paper account keys; nothing to do")
+        hc.ping(ARMED_CHECK, "fail", "refused: no paper account keys")    # exactly what the armed check is for
         return 0
     cfg = load_yaml("options_clone.yaml")
     lim = Limits.from_risk(load_yaml("risk.yaml"))
@@ -1859,7 +1880,7 @@ def run(day: dt.date | None = None) -> int:
         if r.publisher is not None:
             r.publisher.close(30.0)
             write("clone_doc", sent=r.publisher.sent, failed=r.publisher.failed, last=r.publisher.last)
-        hc.ping_async("wt-paper-o-armed", "", "session end")
+        hc.ping(ARMED_CHECK, "", "session end")       # synchronous: a daemon-thread ping can die with the process
         pager.close()
     return 0
 

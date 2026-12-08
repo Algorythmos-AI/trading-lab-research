@@ -3,11 +3,15 @@
 Each job pings its own check by slug (the ping key and slug URLs, so no check id ever lives in this repository):
     https://hc-ping.com/<HC_PING_KEY>/<slug>          success
     https://hc-ping.com/<HC_PING_KEY>/<slug>/fail     failure or refusal (a refusal exits 0 but is not success)
-Slugs: `wt-<job>` for each job in `wt.ops.jobs.HC_JOBS`, plus the `-armed` ones. The checks' cron schedules
-(docs/runbooks/dead-man-switches.md) tick before the earliest possible ping and allow a long grace, so a normal
+Slugs: `wt-<job>` for each job in `wt.ops.jobs.HC_JOBS`, plus `wt-paper-o-armed`, `wt-backup` and
+`wt-restore-test`. Each check's schedule (docs/runbooks/dead-man-switches.md) ticks no later than its job's start, and
+its grace reaches past the job's latest possible ping (its deadline, the kill grace and this timeout), so a normal
 day, an early close and a no-session day (the job still runs, exits early and pings) never page falsely.
+tests/unit/test_hc_schedule.py holds the table to the code.
 
-Never raises, never blocks longer than the timeout, and does nothing without HC_PING_KEY (unset in tests).
+Never raises, never blocks longer than the timeout, and does nothing without HC_PING_KEY (unset in tests). A ping
+healthchecks.io did not take is one stderr line (slug, signal, status or error class): never the URL, which holds
+the key.
 Bodies are short, scrubbed of $ amounts and account ids, and say which host sent them.
 
 A shadow host pings no job check: the slugs are shared, so its successes would mask a run the primary missed.
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 import threading
 
 import requests
@@ -48,10 +53,15 @@ def ping(slug: str, signal: str = "", body: str = "", timeout: float = 5.0) -> b
         return False                               # a shadow's success would hide a missed primary run
     url = f"{os.environ.get('HC_PING_BASE', BASE).rstrip('/')}/{key}/{slug}" + (f"/{signal}" if signal else "")
     text = scrub(f"{_host_tag()} {body}".strip())[:2000]
+    what = f"{slug} {signal or 'success'}"
     try:
-        return requests.post(url, data=text.encode("utf-8"), timeout=timeout).ok
-    except requests.RequestException:
+        r = requests.post(url, data=text.encode("utf-8"), timeout=timeout)
+    except requests.RequestException as e:
+        print(f"hc: {what} not sent ({e.__class__.__name__})", file=sys.stderr)
         return False
+    if not r.ok:
+        print(f"hc: {what} refused (HTTP {r.status_code})", file=sys.stderr)
+    return bool(r.ok)
 
 
 def ping_async(slug: str, signal: str = "", body: str = "") -> None:

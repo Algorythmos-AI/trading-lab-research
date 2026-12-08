@@ -32,23 +32,32 @@ incident, not a second one.
    the host's secrets with `sudo wt-set-secrets` (`HC_PING_KEY`). Never commit it.
 2. Integrations: add **ntfy** (the same topic as `NTFY_TOPIC`) and email. Attach both to every check.
 3. Create these checks. Use **Cron** schedules, time zone **America/New_York**, slug exactly as shown. Each tick
-   is before the earliest possible ping on either host in every daylight-saving combination, and the grace covers
-   the latest normal ping (a day with no session, or an early close, still pings inside the window):
+   is no later than the job's start, and the grace reaches past the job's latest possible ping: a wait for a deploy
+   (up to 30 min), the job's own wait, its deadline, the 30 s kill grace and the 5 s ping timeout. A day with no
+   session, or an early close, still pings inside the window. The grace alone also covers start to ping, which a
+   check needs once its job sends `/start` (healthchecks.io then expects success within the grace of the start).
+   `tests/unit/test_hc_schedule.py` holds this table to the code: change a job's time or deadline and the test says
+   which row to change here and on healthchecks.io.
 
 | Slug | Cron | Grace | Normal ping (ET) | What a page means |
 |---|---|---|---|---|
-| `wt-routine` | `0 5 * * 1-5` | 5 h | ~08:00 | The pre-market routine didn't finish (or refused) |
+| `wt-routine` | `30 7 * * 1-5` | 5 h 15 min | ~11:31 (it waits for its 11:31 signals step); ~07:30 with no session | The pre-market routine didn't finish by its 12:30 deadline (or refused) |
 | `wt-paper-s` | `0 6 * * 1-5` | 11 h | ~16:05 (13:05 early close) | Gap Hunter's (the stock desk's) session job didn't end cleanly, or was refused (no key pair on the host) |
 | `wt-forward` | `0 12 * * 1-5` | 7 h | ~16:30–17:50 | The forward test didn't run |
-| `wt-weekly` | `0 18 * * 5` | 6 h | Fri ~19:00–21:00 | The weekly scorecard didn't run |
-| `wt-paper-o-armed` | `0 9 * * 1-5` | 1 h | ~09:25 (arm) and after the close | The options clone never armed: not started, refused or crashed while arming |
+| `wt-weekly` | `0 18 * * 5` | 6 h 30 min | Fri ~20:00–20:30 | The weekly scorecard didn't run |
+| `wt-paper-o-armed` | `0 9 * * 1-5` | 1 h | ~09:25 (arm) and after the close; ~09:00 on a weekday with no session (only when the exchange calendar agrees) | The options clone never armed: not started, refused (no keys) or crashed while arming, or the holiday list and the exchange calendar disagree |
 | `wt-paper-o` | `0 9 * * 1-5` | 8 h | ~15:20–16:05 | The options clone's session job didn't end cleanly |
-| `wt-pipeline-check` | `0 8,18 * * 1-5` | 1 h 30 min | ~08:55 and ~18:30 | The options pipeline check didn't run or crashed (a failed check, market data unreachable included, pages through ntfy and exits 0, not here) |
+| `wt-pipeline-check` | `0 8,18 * * 1-5` | 2 h | ~08:55 and ~18:30 | The options pipeline check didn't run or crashed (a failed check, market data unreachable included, pages through ntfy and exits 0, not here) |
 | `wt-options-review` | `0 16 * * 1-5` | 3 h | ~16:30 | The options clone's nightly review didn't run |
 | `wt-lab-tape` | `0 9 * * 1-5` | 10 h | ~17:30–17:50 (14:30–14:50 early close); ~09:25 on a day with no session or no focus list | The options lab's tape recorder didn't run or crashed: no session tape that day (DEC-0060; see `lab-tape.md`) |
-| `wt-options-select` | `0 6 * * 1-5` | 3 h | ~06:46 (no session), ~06:50–08:35 | The Radar → Options shadow selection didn't run or failed: that session has no shadow record and does not count towards DEC-0070's five clean sessions |
+| `wt-options-select` | `0 6 * * 1-5` | 3 h 30 min | ~06:46 (no session), ~06:50–08:35 | The Radar → Options shadow selection didn't run or failed: that session has no shadow record and does not count towards DEC-0070's five clean sessions |
+| `wt-backup` | `30 19 * * *` | 2 h 30 min | ~19:35 | The nightly evidence backup or its anchor failed or didn't run (the same failure also pages "Nightly backup failed") |
+| `wt-restore-test` | `0 12 * * 6` | 2 h 30 min | Sat ~12:05 | The weekly restore of the latest backup failed, found a broken or missing ledger, or didn't run |
 
-Ten checks for the stocks and options jobs; the VM adds backup and restore-test checks (at most 16 of the free 20).
+Each host also pings its own heartbeat, `wt-host-<WT_HOST_ID>` (from every dashboard publish): create it as a
+**Simple** check, period 15 min, grace 30 min. It pages when the host is down or not publishing, at any hour.
+
+Twelve checks plus one heartbeat per host (at most 16 of the free 20).
 The stock desk has no `-armed` check: its runner pages on its own, and `wt-paper-s` catches a session that never ran.
 The QQQ rule's two (`wt-paper-b-armed`, `wt-paper-b`) ended with its job (DEC-0069, 2026-11-20): pause or delete
 them on healthchecks.io once the release that removes the job is deployed, or they page for a job that no longer
