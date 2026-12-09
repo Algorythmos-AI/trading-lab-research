@@ -306,6 +306,11 @@ def run_job(job: Job, root: Path = ROOT, preflight_only: bool = False, alerts: A
         if not got:
             # not a failure: the run that holds the lock is the one that pings
             return refuse(job, "another run of this job is still in progress", alerts, log, ping=False)
+        if job.name in HC_JOBS:
+            # healthchecks.io then measures the run itself: a job that hangs alarms once its grace (the longest
+            # start-to-end of the job, docs/runbooks/dead-man-switches.md) runs out. Every path below ends in the
+            # success or fail ping that closes it.
+            hc.ping(hc_slug(job), "start", "started")
         hb = Heartbeat(job.name, _sha(root))
         if job.name == "paper-s" and not sleeve_s_keys():
             # The runner would refuse to start and exit 1, which systemd restarts and pages as a failure. A host
