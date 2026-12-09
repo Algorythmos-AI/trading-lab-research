@@ -42,7 +42,7 @@ The research and paper-trading engine behind Trading Lab. It holds:
 GCP VM trading-lab-host: systemd runs /home/wt/trading (a deployed main commit); runtime state in var/ and data/live/
  ├─ trading jobs (gated: no deploy while they run)
  │   ├─ wt-routine    Mon–Fri 07:30 NY  pre-market dry run (market data only)
- │   ├─ wt-paper-s    Mon–Fri 08:30 NY  Gap Hunter, the stock desk's paper session   ← places paper orders
+ │   ├─ wt-paper-s    Mon–Fri 06:50 NY  Gap Hunter, the stock desk's paper session   ← places paper orders
  │   ├─ wt-paper-o    Mon–Fri 09:00 NY  the options clone's paper session            ← places paper orders
  │   ├─ wt-forward    Mon–Fri 12:40 NY  forward test of the frozen candidates, after the close
  │   └─ wt-weekly     Fri 20:00 NY      weekly scorecard and evidence

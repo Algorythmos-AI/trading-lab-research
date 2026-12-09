@@ -236,6 +236,13 @@ def nightly(alerts: Alerts | None = None, weekly: bool | None = None, client: R2
 
 
 def restore_test() -> int:
+    """The weekly restore test, reported to its own check (`wt-restore-test`): success only on exit 0."""
+    code = _restore_test()
+    hc.ping("wt-restore-test", "" if code == 0 else "fail", f"exit {code}")
+    return code
+
+
+def _restore_test() -> int:
     """Restore the latest snapshot's ledgers into a temp dir and check their chains (weekly)."""
     tmp = Path(tempfile.mkdtemp(prefix="wt-restore-"))
     try:
