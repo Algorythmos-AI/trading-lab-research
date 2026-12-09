@@ -19,7 +19,7 @@ One page per incident or task. Each starts with how you'll notice it. Every job 
 | Incident | You'll see |
 |---|---|
 | [Gap Hunter live state](gap-hunter-live.md) | The Gap Hunter page is late or empty; the `gap-hunter-publish` job (DEC-0078, proposed) |
-| [Options clone](options-clone.md) | ntfy "Options clone ...": entered, exited, latched, feed unfit, exit not filled, NOT FLAT, FLATTEN REQUIRED |
+| [Options clone](options-clone.md) | ntfy "Clone ...": entry, exit, latched, feed unfit, exit not filled, NOT FLAT, FLATTEN REQUIRED |
 | [Options desk: paper positions](options-positions.md) | The Paper positions pane is absent or says it is old; setting up the second paper account |
 | [Paper options page: the trade history](paper-options.md) | The Paper page has no history, says it is old, or a total looks wrong; how hand-placed trades are matched |
 | [Options lab tape](lab-tape.md) | The lab's recorder: what it records, the probe, the owner's setup steps, a session's manifest, a stop, an upload that failed, the off switch |

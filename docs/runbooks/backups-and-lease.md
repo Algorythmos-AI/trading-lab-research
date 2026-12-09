@@ -49,7 +49,7 @@ its exits are managed, and the page is "Sleeve S: no primary lease". Break it wi
 
 The options clone (job `paper-o`) has its own lease too, `wt-leases/paper-o`, with the same rules and the same token
 (since the audit of 2026-11-28; before it the clone took no lease). Refused, or any doubt, means the clone's entries
-are off for the session, its exits are managed, the journal row `lease` says why, and the page is "Options clone: no
+are off for the session, its exits are managed, the journal row `lease` says why, and the page is "Clone: no
 primary lease, entries off" (`options-clone:lease`, priority 4); it clears when a session holds the lease. Break it
 with `python -m wt.ops.lease break paper-o` (`make lease-break LEASE=paper-o`). A shadow host and a console checkout
 take no lease.

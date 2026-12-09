@@ -173,8 +173,11 @@ def world(tmp_path, monkeypatch):
         def fire(self, key, title, msg, prio=4):
             pages.append(key)
 
-        def once_per_day(self, key, title, msg, prio=3):
+        def once_per_day(self, key, title, msg, prio=3, day=None):
             pages.append(key)
+
+        def known(self, key):
+            return key in pages
 
     def write(event: str, **kw: Any) -> bool:
         rows.append({"event": event, **kw})
@@ -405,7 +408,7 @@ def test_a_position_no_plan_knows_in_the_clones_own_account_turns_entries_off(wo
     world["b"].pos[stray] = Position(stray, 1, 1.0)
     r = world["make"]()
     world["m"].now = at("09:25")
-    assert r.arm() is False and "options-clone:flatten-required" in world["pages"]
+    assert r.arm() is False and f"options-clone:flatten-required:{DAY}" in world["pages"]
     run_until(r, world["m"], world["b"], at("10:27"))
     assert world["b"].placed == []
 
@@ -419,11 +422,11 @@ def test_unreadable_plans_never_read_as_flat_while_the_account_holds_a_position(
     (plans / "plan_2026-10-19-O-1.json").write_text("{not json")
     r = world["make"]()
     world["m"].now = at("09:25")
-    assert r.arm() is False and "options-clone:plans-unreadable" in world["pages"]
+    assert r.arm() is False and f"options-clone:plans-unreadable:{DAY}" in world["pages"]
     run_until(r, world["m"], world["b"], at("15:20", 10), step_s=60)
     v = events(world["rows"], "verify_flat")[0]
     assert v["flat"] is False and v["unplanned"] == 1 and v["account_read"] is True
-    assert "options-clone:not-flat-unplanned" in world["pages"]
+    assert f"options-clone:not-flat-unplanned:{DAY}" in world["pages"]
 
 
 def test_a_broken_evidence_chain_turns_entries_off_and_exits_stay_managed(world):
@@ -822,7 +825,7 @@ def test_broker_unreachable_at_arm_writes_its_detail_to_the_log_before_the_page(
     assert r.arm() is False
     assert not seen                                                 # tried again until 09:58 before any page
     run_until(r, world["m"], world["b"], at("09:58", 30))
-    (key, msg, log_then), = [s for s in seen if s[0] == "options-clone:arm-broker"]
+    (key, msg, log_then), = [s for s in seen if s[0] == f"options-clone:arm-broker:{DAY}"]
     assert "broker unreachable at arm: TransportError: paper-api answered 503" in log_then
     assert "TransportError" in msg and "503" not in msg and "SPY" not in msg and "https" not in msg
 
@@ -847,7 +850,7 @@ def test_a_broken_stderr_at_arm_still_sends_the_page(world, monkeypatch):
     monkeypatch.setattr(sys, "stderr", Broken())
     assert r.arm() is False
     run_until(r, world["m"], world["b"], at("09:58", 30))
-    assert "options-clone:arm-broker" in sent
+    assert f"options-clone:arm-broker:{DAY}" in sent
 
 
 # ---------------------------------------------------------------- a market-data request refused for naming no feed
@@ -891,11 +894,11 @@ def test_a_refused_request_at_arm_turns_entries_off_exactly_as_an_unreachable_fe
     assert world["rows"][0]["off"] == ["levels"]
     run_until(r, world["m"], world["b"], at("10:40"))              # through the signal at 10:26: no entry
     assert r.today() == [] and not any(o.side == "buy" for o in world["b"].orders.values())
-    assert world["pages"] == ["options-clone:levels"]
+    assert world["pages"] == [f"options-clone:levels:{DAY}"]
     assert [x["event"] for x in world["rows"]] == ["armed", "arm_retry", "page"]
     gave = world["rows"][1]
     assert gave["gave_up"] and gave["still"] == ["levels"] and gave["tries"] >= 30
-    assert world["rows"][2] == {"event": "page", "key": "levels", "title": "Options clone: no levels today"}
+    assert world["rows"][2] == {"event": "page", "key": "levels", "title": "Clone: no levels today"}
     err = capsys.readouterr().err
     assert (s.calls == [] and "a market-data request named no feed" in err) if how == "refused" \
         else (s.calls and "named no feed" not in err)
@@ -915,7 +918,7 @@ def test_a_refused_request_with_a_trade_open_still_manages_the_exit_exactly_as_a
     assert world["b"].pos[p.symbol].qty == 0
     assert len([o for o in world["b"].orders.values() if o.side == "buy"]) == 1      # no entry after it
     after = [x["event"] for x in world["rows"][before:]]
-    assert after == ["trade_closed"]                                # no manage_fault, no new line
+    assert after == ["trade_closed", "notice"]                      # no manage_fault; the exit page's own record (12-09)
     assert world["pages"][-1] == f"options-clone:exit-{p.trade_id}"
     err = capsys.readouterr().err
     assert (s.calls == [] and "a market-data request named no feed" in err) if how == "refused" \
@@ -1023,7 +1026,7 @@ def test_no_entry_is_looked_for_until_the_premarket_range_has_been_read(world):
     assert r.arm()
     run_until(r, m, world["b"], at("10:30"))
     assert not r.pm_final and not r.today()
-    assert len(events(world["rows"], "premarket_unavailable")) == 1 and world["pages"].count("options-clone:premarket-unavailable") == 1
+    assert len(events(world["rows"], "premarket_unavailable")) == 1 and world["pages"].count(f"options-clone:premarket-unavailable:{DAY}") == 1
     assert not [o for o in world["b"].orders.values() if o.side == "buy"]
     down[0] = False
     run_until(r, m, world["b"], at("10:31"))

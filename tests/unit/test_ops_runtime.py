@@ -136,8 +136,10 @@ def test_the_clone_trade_notices_page_once_and_age_out_of_firing(tmp_path, sent)
     from pathlib import Path
     src = (Path(__file__).resolve().parents[2] / "src/wt/live/runner_o.py").read_text()
     for kind in ("entry", "exit"):
-        assert f'once_per_day(f"options-clone:{kind}-{{p.trade_id}}"' in src
+        assert f'key = f"options-clone:{kind}-{{p.trade_id}}"' in src       # 12-09 review: entry_page/exit_page
         assert f'fire(f"options-clone:{kind}-{{p.trade_id}}"' not in src
+    assert src.count("self.pager.once_per_day(key, f\"Clone ") == 2
+    assert "self.pager.fire(key" not in src
     box, _ = sent
     a = alerts.Alerts(root=tmp_path, topic="t")
     today = dt.datetime.now(dt.UTC).date()

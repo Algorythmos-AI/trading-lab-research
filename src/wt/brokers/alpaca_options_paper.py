@@ -73,6 +73,7 @@ class AlpacaOptionsPaperBroker(Broker):
         host = assert_paper_endpoint(client_base_url(self.c))   # before the first request: env and client URL
         acct: Any = self.c.get_account()
         report_passed(host, assert_paper_account(acct.account_number))
+        self.account_number = str(acct.account_number)      # its last three characters label a private page
         self._level = acct
 
     def options_level(self) -> int | None:
