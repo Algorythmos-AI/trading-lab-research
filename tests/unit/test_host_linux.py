@@ -323,3 +323,22 @@ def test_the_stocks_publisher_runs_every_five_minutes_in_session_and_every_fifte
     if shutil.which("systemd-analyze"):
         for spec in j.calendars:
             assert subprocess.run(["systemd-analyze", "calendar", spec], capture_output=True).returncode == 0, spec
+
+
+def test_a_job_pings_start_once_it_holds_its_lock(jobroot, monkeypatch):
+    """/start then the outcome: healthchecks.io measures the run, so a hung job alarms after its grace (plan A2)."""
+    root, a, box, tmp, pings = jobroot
+    assert jobs.run_job(_job("pass"), root, alerts=a) == 0
+    assert pings == [("wt-routine", "start"), ("wt-routine", "")]
+    pings.clear()
+    assert jobs.run_job(_job("import sys; sys.exit(3)"), root, alerts=a) == 3
+    assert pings == [("wt-routine", "start"), ("wt-routine", "fail")]
+    pings.clear()
+    monkeypatch.setattr(jobs.preflight, "run_checks", lambda root: [preflight.Check("on main", False, "x")])
+    assert jobs.run_job(_job("pass"), root, alerts=a) == 0
+    assert pings == [("wt-routine", "start"), ("wt-routine", "fail")]           # a refusal after /start closes it
+    pings.clear()
+    from wt.ops.locks import job_lock
+    with job_lock("routine", tmp / "locks"):
+        assert jobs.run_job(_job("pass"), root, alerts=a) == 0
+    assert pings == []                                  # the run holding the lock is the one that pings
