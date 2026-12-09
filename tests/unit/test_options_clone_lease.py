@@ -89,7 +89,7 @@ def test_a_refused_lease_turns_entries_off_and_pages_without_the_reason(started)
     assert ("lease", {"held": False, "reason": why}) in events                 # the why is in the journal
     assert len(pages.fired) == 1 and pages.resolved == []
     key, title, msg, prio = pages.fired[0]
-    assert (key, title, prio) == ("options-clone:lease", "Options clone: no primary lease, entries off", 4)
+    assert (key, title, prio) == ("options-clone:lease", "Clone: no primary lease, entries off", 4)
     assert "other-host" not in msg and "other-host" not in title and "other-host" not in seen["exits_only"]
     assert ("page", {"key": "lease", "title": title}) in events            # so the daily review lists it
 

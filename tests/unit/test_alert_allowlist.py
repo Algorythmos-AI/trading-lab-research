@@ -208,7 +208,8 @@ def drive_webull_alarms() -> list[tuple[str, str]]:
 # ---- the entries ----------------------------------------------------------------------------------------------------
 
 def p_obj() -> NS:
-    return NS(root=NAMES[0], symbol=T, side=T, setup=T, level=N, trade_id=T, exit_reason=T, fill=N)
+    return NS(root=NAMES[0], symbol=T, side=T, setup=T, level=N, trade_id=T, exit_reason=T, fill=N, own_qty=N, state=T,
+              filled_at=T, exit_at=T)
 
 
 S: dict[str, Any] = {}           # site id -> bindings dict, or a callable(tmp_path, monkeypatch) -> pages
@@ -324,32 +325,32 @@ site("src/wt/ops/gap_watch.py::run::f'{key}:{day}' | 'Gap Hunter: running and ar
 site("src/wt/ops/gap_watch.py::run::f'{V2_KEY}:{day}' | 'Gap Hunter v2: no unwatched position'",
      lambda *_: drive_gap_watch())
 RO = "src/wt/live/runner_o.py::Runner"
-site(f"{RO}.give_up_arm::'arm-broker' | 'Options clone: broker unreachable at arm'", {"e": E})
-site(f"{RO}.connect_at_arm::'flatten-required' | 'Options clone: a position no plan knows'", {})
-site(f"{RO}.arm::'options-level' | 'Options clone: account cannot buy options'", {"level": N})
-site(f"{RO}.arm::'plans-unreadable' | 'Options clone: plan files unreadable'", {"e": E})
-site(f"{RO}.check_feed_fit::'options-clone:feed-unfit' | 'Options clone: feed unfit, entries off'",
-     {"what": T, "value": N})
-site(f"{RO}.entries::p", {"p": p_obj()})
+NOW = NS(now=lambda: T)                     # a Runner whose clock answers junk: the time guard must still hold
+site(f"{RO}.give_up_arm::'arm-broker' | 'Clone: broker unreachable at arm'", {"e": E, "self": NOW})
+site(f"{RO}.connect_at_arm::'flatten-required' | 'Clone: a position no plan knows'", {"at": T})
+site(f"{RO}.arm::'options-level' | 'Clone: account cannot buy options'", {"level": N, "self": NOW})
+site(f"{RO}.arm::'plans-unreadable' | 'Clone: plan files unreadable'", {"e": E, "self": NOW})
+site(f"{RO}.check_feed_fit::'options-clone:feed-unfit' | 'Clone: feed unfit, entries off'",
+     {"what": T, "value": N, "now": T})
+site(f"{RO}.entry_page::key | f'Clone entry: {{lots(p.own_qty or 1, p.side)}}'",
+     {"p": p_obj(), "ex": {"premium_stop_pct": T, "target_pct": N}})
 site(f"{RO}.exit::f'exit-failed-{{p.trade_id}}' | 'Options clone: an exit has not filled'",
      {"p": p_obj(), "tries": [T, T]})
-site(f"{RO}.finish::'lot-taken-by-hand' | 'Options clone: a lot was sold by hand'", {"p": p_obj()})
-site(f"{RO}.exit_page::key | 'Options clone exited'", {"p": p_obj(), "rop": N, "key": T})
-site(f"{RO}.catch_up_pages::p", {"p": p_obj()})
-site(f"{RO}.give_up_arm::'levels' | 'Options clone: no levels today'", {"e": E})
+site(f"{RO}.finish::'lot-taken-by-hand' | 'Clone: a lot was sold by hand'", {"p": p_obj(), "at": T})
+site(f"{RO}.exit_page::key | f'Clone exit: {{lots(p.own_qty or 1, p.side)}}' + ('", {"p": p_obj(), "rop": N})
+site(f"{RO}.give_up_arm::'levels' | 'Clone: no levels today'", {"e": E, "self": NOW})
 site(f"{RO}.step::'broker unreachable for five minutes with a positi", {})
-site(f"{RO}.step::'broker' | 'Options clone: broker unreachable'", {})
-site(f"{RO}.step::'premarket-unavailable' | 'Options clone: pre-market levels unavailable'", {})
-site(f"{RO}.step::f'options-clone:latched-{{latched}}' | 'Options clone latched'", {"latched": T})
+site(f"{RO}.step::'broker' | 'Clone: broker unreachable'", {"now": T})
+site(f"{RO}.step::'premarket-unavailable' | 'Clone: pre-market levels unavailable'", {"now": T})
+site(f"{RO}.step::f'options-clone:latched-{{latched}}' | f'Clone latched: {{pg.word(latched, LATCH_KINDS, 'u",
+     {"latched": T, "now": T})
 site(f"{RO}.step::f'{{pg.count(len(held))}} position still open at {{pg", {"held": [T], "self": NS(ck=NS(critical=T))})
-site(f"{RO}.step::p | now", {"p": p_obj()})
-site(f"{RO}.verify::'not-flat' | 'Options clone NOT FLAT'", {"own": {T}, "now": T})
-site(f"{RO}.verify::'not-flat-unplanned' | 'Options clone NOT FLAT: positions no plan holds'",
-     {"unplanned": [T], "now": T})
-site("src/wt/live/runner_o.py::_run::f'options-clone:broker:{day.isoformat()}' | 'Options clone could not connect'",
+site(f"{RO}.verify::'not-flat' | 'Clone NOT FLAT'", {"own": {T}, "now": T})
+site(f"{RO}.verify::'not-flat-unplanned' | 'Clone NOT FLAT: position no plan holds'", {"unplanned": [T], "now": T})
+site("src/wt/live/runner_o.py::_run::f'options-clone:broker:{day.isoformat()}' | 'Clone could not connect'",
      {"day": NS(isoformat=lambda: T)})
-site("src/wt/live/runner_o.py::take_lease::LEASE_PAGE | 'Options clone: no primary lease, entries off'", {})
-site("src/wt/live/runner_o.py::take_lease::LEASE_PAGE | 'Options clone: primary lease held'", {})
+site("src/wt/live/runner_o.py::take_lease::LEASE_PAGE | 'Clone: no primary lease, entries off'", {})
+site("src/wt/live/runner_o.py::take_lease::LEASE_PAGE | 'Clone: primary lease held'", {})
 site("src/wt/ops/backup.py::flag_chain::key | title", drive_flag_chain)
 site("src/wt/ops/backup.py::nightly::'anchor' | 'Daily evidence anchor failed'", {"why": T})
 site("src/wt/ops/backup.py::nightly::'anchor' | 'Daily evidence anchor: ok'", {"why": T})
@@ -586,7 +587,7 @@ def _hostile_values():
 
 def test_every_guard_is_total():
     import inspect
-    guards = [alerts.count, alerts.sha, alerts.day, alerts.hhmm, alerts.record, alerts.tag, alerts.exc_name]
+    guards = [alerts.count, alerts.sha, alerts.day, alerts.hhmm, alerts.et, alerts.record, alerts.tag, alerts.exc_name]
     for g in guards:
         for x in _hostile_values():
             out = g(x)
@@ -599,7 +600,49 @@ def test_every_guard_is_total():
             out = alerts.word(x, allowed)
             assert type(out) is str
     wrapped = {n for n, f in inspect.getmembers(alerts, inspect.isfunction) if getattr(f, "__wrapped__", None)}
-    assert wrapped - {"_locked"} == {"count", "word", "sha", "day", "hhmm", "record", "tag", "exc_name", "ratio"}
+    assert wrapped - {"_locked"} == {"count", "word", "sha", "day", "hhmm", "et", "record", "tag", "exc_name", "ratio"}
+
+
+def test_et_is_new_york_time_and_the_word_et():
+    from zoneinfo import ZoneInfo
+    utc = dt.datetime(2026, 12, 9, 17, 6, tzinfo=dt.UTC)
+    assert alerts.et(utc) == "12:06 ET" and alerts.et(utc.isoformat()) == "12:06 ET"
+    assert alerts.et(dt.datetime(2026, 7, 9, 12, 6, tzinfo=ZoneInfo("Australia/Sydney"))) == "22:06 ET"   # EDT
+    assert alerts.et(dt.datetime(2026, 12, 9, 12, 6)) == "? ET"                  # naive: the zone is unknown
+    assert alerts.et("2026-12-09T12:06:00") == "? ET" and alerts.et(T) == "? ET" and alerts.et("") == "? ET"
+
+
+def _clone_page(sid: str, bindings: dict[str, Any]) -> tuple[str, str]:
+    found = {s.id: s for s in SITES_FOUND}
+    return alert_sites.render(found[alert_sites.norm_id(sid)], bindings)
+
+
+def test_the_clone_trade_pages_read_as_the_owner_approved():
+    """The wording table of 2026-12-09, section 1 (public column): what, count and %, a reason word, HH:MM ET."""
+    ny = dt.timezone(dt.timedelta(hours=-5))
+    plan = NS(side="call", own_qty=1, filled_at=dt.datetime(2026, 12, 9, 12, 6, tzinfo=ny).isoformat(),
+              exit_at=dt.datetime(2026, 12, 9, 12, 41, tzinfo=ny).isoformat(), exit_reason="target", state="closed")
+    entry = _clone_page(f"{RO}.entry_page::key | f'Clone entry: {{lots(p.own_qty or 1, p.side)}}'",
+                        {"p": plan, "ex": {"premium_stop_pct": 25, "target_pct": 50}})
+    assert entry == ("Clone entry: 1 call", "Clone entry: 1 call filled; stop -25%, target +50% on premium; 12:06 ET.")
+    exit_ = _clone_page(f"{RO}.exit_page::key | f'Clone exit: {{lots(p.own_qty or 1, p.side)}}' + ('",
+                        {"p": plan, "rop": 0.246})
+    assert exit_ == ("Clone exit: 1 call +25%", "Clone exit: 1 call closed +25% on premium; reason target; 12:41 ET.")
+    plan.exit_reason, plan.side, plan.own_qty = "premium", "put", 2
+    assert _clone_page(f"{RO}.exit_page::key | f'Clone exit: {{lots(p.own_qty or 1, p.side)}}' + ('",
+                       {"p": plan, "rop": None})[1] == "Clone exit: 2 puts closed; reason stop; 12:41 ET."
+    plan.state = "unresolved"
+    assert "reason hand" in _clone_page(f"{RO}.exit_page::key | f'Clone exit: {{lots(p.own_qty or 1, p.side)}}' + ('",
+                                        {"p": plan, "rop": None})[1]
+    assert _clone_page(f"{RO}.entry_page::key | f'Clone entry: {{lots(p.own_qty or 1, p.side)}}'",
+                       {"p": plan, "ex": {}})[1] == "Clone entry: 2 puts filled; 12:06 ET."
+
+
+def test_every_clone_exit_reason_has_a_page_word():
+    from wt.live import runner_o
+    from wt.ops import private_text
+    assert {runner_o.reason(c, "closed") for c in private_text.CLONE_REASONS} <= set(runner_o.REASONS)
+    assert runner_o.reason("premium", "unresolved") == "hand" and runner_o.reason(T, "closed") == "other"
 
 
 def test_numpy_and_decimal_quantities_are_counts():
@@ -668,8 +711,8 @@ RECORDS = [
     ("src/wt/live/runner_s.py", "_session", "could not verify flat", "log('END_OF_DAY_NOT_FLAT', error="),
     ("src/wt/live/runner_o.py", "Runner.give_up_arm", "broker unreachable at arm",
      "pg.say(f'broker unreachable at arm"),
-    ("src/wt/live/runner_o.py", "Runner.entry_page", "Options clone entered", "self.write('notice'"),
-    ("src/wt/live/runner_o.py", "Runner.exit_page", "Options clone exited", "self.write('notice'"),
+    ("src/wt/live/runner_o.py", "Runner.entry_page", "Clone entry", "self.write('notice'"),
+    ("src/wt/live/runner_o.py", "Runner.exit_page", "Clone exit", "self.write('notice'"),
     ("src/wt/live/runner_o.py", "Runner.finish", "a lot was sold by hand", "book(p"),
     ("src/wt/live/runner_o.py", "Runner.exit", "an exit has not filled", "self.oms.note(p, 'exit-failed-paged')"),
     ("src/wt/live/runner_o.py", "Runner.check_feed_fit", "feed unfit", "self.write('feed_unfit'"),

@@ -898,7 +898,7 @@ def test_a_refused_request_at_arm_turns_entries_off_exactly_as_an_unreachable_fe
     assert [x["event"] for x in world["rows"]] == ["armed", "arm_retry", "page"]
     gave = world["rows"][1]
     assert gave["gave_up"] and gave["still"] == ["levels"] and gave["tries"] >= 30
-    assert world["rows"][2] == {"event": "page", "key": "levels", "title": "Options clone: no levels today"}
+    assert world["rows"][2] == {"event": "page", "key": "levels", "title": "Clone: no levels today"}
     err = capsys.readouterr().err
     assert (s.calls == [] and "a market-data request named no feed" in err) if how == "refused" \
         else (s.calls and "named no feed" not in err)

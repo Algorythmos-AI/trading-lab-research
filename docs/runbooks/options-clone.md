@@ -52,15 +52,15 @@ case: anything else is refused before it is sent and the clone runs with no chai
 
 | Page | Meaning | What to do |
 |---|---|---|
-| Options clone entered / exited | A trade: the side (call or put) and, on exit, the result on premium in %. The name, the setup and the fill are in the clone journal's `filled` record, the level in the plan file, the exit reason in the `trade_closed` record; never on the phone (the topic is public) | Nothing |
-| Options clone latched | The day ($100), week ($300) or drawdown ($500) latch is on; no new entries | The day latch clears itself next session. Week and drawdown latches wait for you: read the trades, then reset |
-| Options clone: no primary lease, entries off | On the host the clone's lease `wt-leases/paper-o` was not held (another host holds it, or the lease store could not be read). The journal row `lease` says why. Exits are still managed | If no other host should trade the clone, break it: `make lease-break LEASE=paper-o` ([backups-and-lease.md](backups-and-lease.md)). It clears when a session holds the lease |
-| Feed unfit, entries off | The option quotes were too old (median over 5 s in ten minutes) or entry fills too far from them (median over 3%) | Nothing today. If it repeats, consider Algo Trader Plus (exact OPRA quotes) and the `opra` switch |
+| Clone entry / Clone exit | A trade: the count and side (call or put), on entry the stop and target in % of premium, on exit the result on premium in % and the reason word (stop, target, time, breakeven, close, latch, invalidated, data, operational, hand), with the time in New York (ET). The name, the setup and the fill are in the clone journal's `filled` record, the level in the plan file; never on the public topic | Nothing |
+| Clone latched: day, week or drawdown loss | The day ($100), week ($300) or drawdown ($500) latch is on; no new entries | The day latch clears itself next session. Week and drawdown latches wait for you: read the trades, then reset |
+| Clone: no primary lease, entries off | On the host the clone's lease `wt-leases/paper-o` was not held (another host holds it, or the lease store could not be read). The journal row `lease` says why. Exits are still managed | If no other host should trade the clone, break it: `make lease-break LEASE=paper-o` ([backups-and-lease.md](backups-and-lease.md)). It clears when a session holds the lease |
+| Clone: feed unfit, entries off | The option quotes were too old (median over 5 s in ten minutes) or entry fills too far from them (median over 3%) | Nothing today. If it repeats, consider Algo Trader Plus (exact OPRA quotes) and the `opra` switch |
 | An exit has not filled | Three tries, or 60 s past the trigger | Watch the next page. The clone keeps trying |
-| NOT FLAT | Something is still open at 15:20 | The clone keeps selling. Be ready to sell it by hand |
+| Clone NOT FLAT | Something is still open at 15:20 | The clone keeps selling. Be ready to sell it by hand |
 | **FLATTEN REQUIRED** | Something is still open at 15:25, the broker has been unreachable for five minutes with a position open, or a position no plan knows was found at arm | Sell it by hand in the Alpaca paper dashboard **before 15:30**: from 15:30 the broker processes expiring positions itself, and an in-the-money long option is exercised into stock. Entries stay off for the day |
-| A lot was sold by hand | In a shared account, the account holds less of a contract than the clone bought | Nothing. The trade is booked `unresolved` and left out of the verdict. Prefer a dedicated account |
-| Account cannot buy options | The options level is under 2 | Ask Alpaca to raise it on the paper account |
+| Clone: a lot was sold by hand | In a shared account, the account holds less of a contract than the clone bought | Nothing. The trade is booked `unresolved` and left out of the verdict. Prefer a dedicated account |
+| Clone: account cannot buy options | The options level is under 2 | Ask Alpaca to raise it on the paper account |
 
 ## What a stop guarantees
 

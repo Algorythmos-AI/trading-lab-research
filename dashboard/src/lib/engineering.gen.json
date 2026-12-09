@@ -875,7 +875,7 @@
       "group": "Desks",
       "title": "Options clone",
       "file": "options-clone.md",
-      "when": "ntfy \"Options clone ...\": entered, exited, latched, feed unfit, exit not filled, NOT FLAT, FLATTEN REQUIRED"
+      "when": "ntfy \"Clone ...\": entry, exit, latched, feed unfit, exit not filled, NOT FLAT, FLATTEN REQUIRED"
     },
     {
       "group": "Desks",
