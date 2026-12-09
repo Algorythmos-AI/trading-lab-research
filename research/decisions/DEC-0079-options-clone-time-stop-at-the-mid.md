@@ -129,6 +129,14 @@ count and the day's result), that session's two trade lines up to the setup name
 2026-12-04 session (entries, fills, a breakeven, closes), with no exit reason or price. A later record on the clone
 discloses this too.
 
+**Seen after acceptance (added 2026-12-09, Sydney).** A counts-only read of the clone's decision lines from
+2026-10-20 to 2026-12-08, made on 2026-12-09 (Sydney) with every arm still off and no arm row written: per
+session, the bars judged, the signals, the entries, the refusals by the first gate that refused them, and the
+entries by half-hour. Among the gate names was a `loss-pause` refusal on 2026-11-24, which implies a losing trade
+earlier that session (that session's two trades are disclosed in full above), and one on 2026-12-03 (disclosed
+above). No P&L, return, exit reason, price, quote or tape was read. A later record on the clone discloses this
+too.
+
 ## Not changed
 
 - `config/options_clone.yaml`: every key, including `research_arms` (still `enabled: false`, DEC-0059).

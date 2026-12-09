@@ -60,6 +60,14 @@ def two_min(end: str, c: float, low: float | None = None) -> Bar:
 
 
 # ---------------------------------------------------------------- config and imports
+def test_the_parity_baseline_has_every_arm_off():
+    """The "off" run of every parity test is tra.CFG: it must stay off whatever the repository config switches on."""
+    ra = tra.CFG["research_arms"]
+    assert ra["enabled"] is False
+    assert shadow2.arms_on(ra["shadow2"]) == () and shadow2.arms_on(ra["shadow2"], (orr.ARM,)) == ()
+    assert set(ra["shadow2"]) == set(RAW["research_arms"]["shadow2"])
+
+
 def test_the_switches_are_off_and_the_controls_hash_and_windows_are_as_frozen():
     ra = RAW["research_arms"]
     assert ra["enabled"] is False

@@ -27,8 +27,11 @@ from wt.options.setups import Mark, Signal
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW = yaml.safe_load((ROOT / "config" / "options_clone.yaml").read_text())
-# The control as it runs with the arms off, whatever the repository config says (the owner turned them on).
-CFG = {**RAW, "research_arms": {**RAW["research_arms"], "enabled": False}}
+# The control as it runs with the arms off, whatever the repository config says (the owner turned them on). Both
+# books are off here: the DEC-0041 book and every second-book arm, so the parity tests' "off" run stays off once an
+# arm is switched on in the repository config.
+CFG = {**RAW, "research_arms": {**RAW["research_arms"], "enabled": False,
+                                "shadow2": {a: {"enabled": False} for a in RAW["research_arms"]["shadow2"]}}}
 ON = {**CFG, "research_arms": {**CFG["research_arms"], "enabled": True}}
 TAGS = {**CFG["research_arms"]["tags"], "index_names": CFG["contract"]["index_names"]}
 DAY = dt.date(2026, 10, 19)
