@@ -39,6 +39,7 @@ from wt.data.feeds import FeedNotNamed, require_feed
 from wt.oms.options import OptionPlan, OptionsOMS, PlanStore, book
 from wt.ops import hc, locks
 from wt.ops import alerts as pg
+from wt.ops import private_text as ptext
 from wt.ops.alerts import Alerts, Pager
 from wt.options import chain, clone_names, clone_site, opening_range, regime, session, setups, shadow, shadow2
 from wt.options import trail_next as tn
@@ -372,7 +373,7 @@ class Runner:
         self.pager.once_per_day(key, "Options clone entered",
                                 f"A paper {pg.word(p.side, SIDES, 'option')} entry filled. The clone journal's filled "
                                 "record and the plan file have the name, the setup and the level.", TRADE_PRIORITY,
-                                day=self.session)
+                                day=self.session, **self.private_page("entry", p))
 
     def exit_page(self, p: OptionPlan) -> None:
         key = f"options-clone:exit-{p.trade_id}"
@@ -382,7 +383,28 @@ class Runner:
                                 f"A paper {pg.word(p.side, SIDES, 'option')} position closed"
                                 + ("" if rop is None else f", {pg.ratio(rop, '+.0%')} on premium")
                                 + ". The clone journal's trade_closed record has the name and the reason.",
-                                TRADE_PRIORITY, day=self.session)
+                                TRADE_PRIORITY, day=self.session, **self.private_page("exit", p))
+
+    def private_page(self, kind: str, p: OptionPlan) -> dict[str, Any]:
+        """The full text for the private topic (owner waiver of 2026-12-09), only when the pager has one. Named fields
+        only: the plan's setup, level and notes never reach it."""
+        if not getattr(self.pager, "private_on", False):
+            return {}
+        try:
+            ex = self.cfg["exits"]
+            label = ptext.account_label(getattr(self.broker, "account_number", None))
+            occ = ptext.contract(p.symbol, self.session)
+            if kind == "entry":
+                text = ptext.clone_entry(contract=occ, qty=p.own_qty or 1, fill=p.fill,
+                                         stop_pct=ex.get("premium_stop_pct"), target_pct=ex.get("target_pct"),
+                                         account=label, at=p.filled_at)
+            else:
+                text = ptext.clone_exit(contract=occ, qty=p.own_qty or 1, fill=p.fill, exit_fill=p.exit_fill,
+                                        pnl=p.pnl(self.fee), rop=p.return_on_premium(self.fee), reason=p.exit_reason,
+                                        state=p.state, account=label, filled_at=p.filled_at, at=p.exit_at)
+        except Exception:  # noqa: BLE001 — the private text must never cost the public page
+            return {}
+        return {"private": text}
 
     def catch_up_pages(self) -> None:
         """After a restart: today's entry and exit pages that were never raised (the process stopped between the

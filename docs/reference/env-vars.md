@@ -62,6 +62,7 @@ reads through a variable (for example a key pair chosen per desk) are listed her
 | Name | Read by | Set in |
 |---|---|---|
 | `NTFY_TOPIC`, `NTFY_SERVER` | `ops/alerts.py`, `deploy/oci/bin/wt-alert` (through `/etc/wt/paging`), the dashboard's watchdog (`lib/ntfy.ts`) | Host secrets (`NTFY_TOPIC` required); Vercel |
+| `NTFY_PRIVATE_TOPIC`, `NTFY_PRIVATE_TOKEN`, `NTFY_PRIVATE_SERVER` | `ops/alerts.py` (`PrivateAlerts`): the clone's and Gap Hunter's trade pages in full, on a reserved, token-protected topic (owner waiver of 2026-12-09) | Host secrets (optional; unset means public-only trade pages) |
 | `HC_PING_KEY` | `ops/hc.py` (healthchecks.io) | Host secrets (required on a primary host) |
 | `HC_PING_BASE` | `ops/hc.py` | Not passed to the jobs, so the code's default applies |
 
