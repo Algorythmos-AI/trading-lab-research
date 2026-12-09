@@ -124,6 +124,7 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import datetime as dt
+import hashlib
 import json
 import math
 import os
@@ -547,6 +548,14 @@ class Store:
                 continue
             out.append(p)
         return out
+
+
+def position_key(p: TradePlan, day: dt.date) -> str:
+    """The key of one trade's information page ("in a trade", resolved by "closed its trade"). One key per trade and
+    day: under the old single key a second entry while the first was open raised nothing, and a close never booked
+    left it firing, so the next session's entry was silent too. A hash of the trade id, never its symbol: the
+    key is kept in the alert history the dashboard reads."""
+    return f"paper-s:position:{hashlib.sha256(p.trade_id.encode()).hexdigest()[:8]}:{day.isoformat()}"
 
 
 def plan_seq(attempt: int) -> int:
@@ -1113,7 +1122,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
             except OSError:
                 account_unsaved = True
         if p.origin == "entry":
-            pager.fire("paper-s:position", "Gap Hunter is in a trade",
+            pager.fire(position_key(p, day), "Gap Hunter is in a trade",
                        "Its entry filled. Its stop rests at the broker, or under Gap Hunter v2 the runner watches it. "
                        "The session's journal (entry_filled) has the trade.", 3)
         log("entry_filled", trade_id=p.trade_id, symbol=p.symbol, qty=p.filled_qty, price=p.avg_entry,
@@ -1266,7 +1275,7 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                    virtual=asdict(va) if va_ok else None, **more):
                 journaled.add(p.trade_id)
                 if p.origin == "entry" and trade_day == day:
-                    pager.resolve("paper-s:position", "Gap Hunter closed its trade",
+                    pager.resolve(position_key(p, day), "Gap Hunter closed its trade",
                                   f"Closed at {page.ratio(r_mult, '+.2f')}R"
                                   f"{' (exit price estimated)' if estimated else ''}. The session's journal "
                                   "(trade_closed) has the trade.")
