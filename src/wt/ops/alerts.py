@@ -172,6 +172,16 @@ def hhmm(x: object) -> str:
     return x if type(x) is str and _HHMM.fullmatch(x) else "?"
 
 
+@_total("? ET")
+def et(x: object) -> str:
+    """A moment as New York HH:MM and the fixed word ET: an aware datetime, or an ISO string with an offset, is
+    converted to America/New_York first, then goes through `hhmm`. Naive or unreadable: "? ET" (its zone is unknown)."""
+    t = dt.datetime.fromisoformat(x) if type(x) is str else x
+    if not isinstance(t, dt.datetime) or t.tzinfo is None:
+        return "? ET"
+    return f"{hhmm(t.astimezone(NY))} ET"
+
+
 @_total("a decision record")
 def record(x: object) -> str:
     """A research record id (DEC-0041, HYP-0032, EXP-0027, ADR-0008), or "a decision record"."""

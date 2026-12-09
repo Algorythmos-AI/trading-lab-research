@@ -51,6 +51,40 @@ from wt.risk.options_guard import Context, Latches, Limits, week_key
 
 SIDES = ("call", "put")                    # what a page may say about a position (wt.ops.alerts)
 FEED_UNFIT = ("quote age", "entry slippage")
+REASONS = (*sorted(set(ptext.CLONE_REASONS.values())), "hand")   # the exit reason words a page may say
+
+
+def many(n: object, noun: str) -> str:
+    """`1 position`, `2 positions`: a count through its guard and a fixed noun from the code."""
+    c = pg.count(n)
+    return f"{c} {noun}{'' if c == '1' else 's'}"
+
+
+def lots(n: object, side: object) -> str:
+    """`1 call`, `2 puts`: a page's count and side, both through the guards."""
+    return many(n, pg.word(side, SIDES, "option"))
+
+
+def exit_bounds(ex: object) -> str:
+    """`; stop -25%, target +50% on premium` from the exits config, each through the ratio guard. A missing value is
+    left out; nothing at all gives an empty string. Never raises: it is on the fill path."""
+    try:
+        out = []
+        for name, k, sign in (("stop", "premium_stop_pct", -1), ("target", "target_pct", 1)):
+            v = ex.get(k) if isinstance(ex, Mapping) else None
+            if isinstance(v, int | float) and not isinstance(v, bool):
+                out.append(f"{name} {pg.ratio(sign * v / 100, '+.0%')}")
+        return f"; {', '.join(out)} on premium" if out else ""
+    except Exception:  # noqa: BLE001 — a page's text must never cost a fill its page
+        return ""
+
+
+def reason(code: object, state: object) -> str:
+    """An exit's reason as a page shows it (stop, target, close, ...), from the closed set REASONS."""
+    try:
+        return pg.word(ptext.clone_reason(code, state), REASONS, "other")
+    except Exception:  # noqa: BLE001
+        return "other"
 
 OPT = STATE_DIR / "options"
 JOURNAL = DATA_DIR / "live" / "options_journal.jsonl"
@@ -369,20 +403,22 @@ class Runner:
 
     def entry_page(self, p: OptionPlan) -> None:
         key = f"options-clone:entry-{p.trade_id}"
+        ex = self.cfg.get("exits")
         self.write("notice", key=f"{key}:{self.session}")      # the record first: the page points at the journal
-        self.pager.once_per_day(key, "Options clone entered",
-                                f"A paper {pg.word(p.side, SIDES, 'option')} entry filled. The clone journal's filled "
-                                "record and the plan file have the name, the setup and the level.", TRADE_PRIORITY,
+        self.pager.once_per_day(key, f"Clone entry: {lots(p.own_qty or 1, p.side)}",
+                                f"Clone entry: {lots(p.own_qty or 1, p.side)} filled{exit_bounds(ex)}; "
+                                f"{pg.et(p.filled_at)}.", TRADE_PRIORITY,
                                 day=self.session, **self.private_page("entry", p))
 
     def exit_page(self, p: OptionPlan) -> None:
         key = f"options-clone:exit-{p.trade_id}"
         rop = p.return_on_premium(self.fee)
         self.write("notice", key=f"{key}:{self.session}")
-        self.pager.once_per_day(key, "Options clone exited",
-                                f"A paper {pg.word(p.side, SIDES, 'option')} position closed"
-                                + ("" if rop is None else f", {pg.ratio(rop, '+.0%')} on premium")
-                                + ". The clone journal's trade_closed record has the name and the reason.",
+        self.pager.once_per_day(key, f"Clone exit: {lots(p.own_qty or 1, p.side)}"
+                                + ("" if rop is None else f" {pg.ratio(rop, '+.0%')}"),
+                                f"Clone exit: {lots(p.own_qty or 1, p.side)} closed"
+                                + ("" if rop is None else f" {pg.ratio(rop, '+.0%')} on premium")
+                                + f"; reason {reason(p.exit_reason, p.state)}; {pg.et(p.exit_at)}.",
                                 TRADE_PRIORITY, day=self.session, **self.private_page("exit", p))
 
     def private_page(self, kind: str, p: OptionPlan) -> dict[str, Any]:
@@ -482,7 +518,8 @@ class Runner:
             self.plans = self.store.load_all()
         except (OSError, ValueError, TypeError) as e:
             self.off["plans"] = "plans unreadable"
-            self.page("plans-unreadable", "Options clone: plan files unreadable", pg.exc_name(e), 5)
+            self.page("plans-unreadable", "Clone: plan files unreadable",
+                      f"Plan files could not be read ({pg.exc_name(e)}). {pg.et(self.now())}.", 5)
             return False
         self.journaled = journaled_trades()
         for p in self.plans:
@@ -500,8 +537,8 @@ class Runner:
         level = getattr(self.broker, "options_level", lambda: None)()
         if level is not None and level < int(self.cfg["account"]["min_options_level"]):
             self.off["level"] = f"options level {level}"
-            self.page("options-level", "Options clone: account cannot buy options",
-                      f"Options level {pg.count(level)}; buying calls and puts needs 2.", 5)
+            self.page("options-level", "Clone: account cannot buy options",
+                      f"Options level {pg.count(level)}; buying calls and puts needs 2. {pg.et(self.now())}.", 5)
         self.arm_tries = 1
         self.next_arm_try = self.now() + ARM_RETRY_EVERY
         self.options_level = level
@@ -527,8 +564,9 @@ class Runner:
         stock = [s for s in self.account_holds if chain.parse_occ(s) is None]
         if stock or (own and rep["unknown_positions"]):
             self.off["position-at-arm"] = "a position no plan knows"
-            self.page("flatten-required", "Options clone: a position no plan knows",
-                      "Entries are off today. See docs/runbooks/options-clone.md.", 5)
+            at = self.now()
+            self.page("flatten-required", "Clone: a position no plan knows",
+                      f"Found at arming; entries are off today. See the options-clone runbook. {pg.et(at)}.", 5)
         return True
 
     def finish_arm(self) -> None:
@@ -592,11 +630,13 @@ class Runner:
             # The detail goes to the job's log, never to the page (the topic is public).
             pg.say(f"broker unreachable at arm: {e.__class__.__name__}: {str(e)[:300]}", err=True)
             # Its own key: step's "Three polls in a row" page uses `broker`, and a key still firing sends nothing.
-            self.page("arm-broker", "Options clone: broker unreachable at arm",
-                      f"{pg.exc_name(e)}; entries are off today. The clone's log has the detail.", 4)
+            self.page("arm-broker", "Clone: broker unreachable at arm",
+                      f"Broker unreachable at arming ({pg.exc_name(e)}); entries off today. The clone's log has the "
+                      f"detail. {pg.et(self.now())}.", 4)
         if "levels" in self.arm_failed:
             e = self.arm_failed["levels"]
-            self.page("levels", "Options clone: no levels today", pg.exc_name(e), 4)
+            self.page("levels", "Clone: no levels today",
+                      f"No levels could be built today ({pg.exc_name(e)}). {pg.et(self.now())}.", 4)
 
     def expiry_for(self, root: str) -> tuple[dt.date | None, dict[str, float]]:
         """The expiry `root` trades today and its contracts' open interest, or (None, {}) if it has none (DEC-0034).
@@ -784,7 +824,7 @@ class Runner:
             self.broker_faults += 1
             self.broker_down_since = self.broker_down_since or now
             if self.broker_faults == 3:
-                self.page("broker", "Options clone: broker unreachable", "Three polls in a row.", 4)
+                self.page("broker", "Clone: broker unreachable", f"Three polls in a row failed. {pg.et(now)}.", 4)
             if any(p.state in ("open", "exiting") for p in self.plans) and now - self.broker_down_since > dt.timedelta(minutes=5):
                 self.critical("broker unreachable for five minutes with a position open")
             return
@@ -801,8 +841,10 @@ class Runner:
             self.off["latch"] = f"{latched} latch"
             self.write("latched", kind=latched, day=round(day_pnl, 2), week=round(week_pnl, 2),
                        from_peak=round(from_peak, 2))
-            self.pager.once_per_day(f"options-clone:latched-{latched}", "Options clone latched",
-                                    f"The {pg.word(latched, LATCH_KINDS, 'loss')} loss latch is on; no new entries.", 4)
+            self.pager.once_per_day(f"options-clone:latched-{latched}",
+                                    f"Clone latched: {pg.word(latched, LATCH_KINDS, 'unknown')} loss",
+                                    f"The {pg.word(latched, LATCH_KINDS, 'unknown')} loss latch is on; no new entries. "
+                                    f"{pg.et(now)}.", 4)
             self.publish()
         if now >= self.ck.verify_flat and not self.verified:
             self.verify(now)
@@ -816,8 +858,8 @@ class Runner:
             elif not self.pm_paged:                  # a failed data read: no entry on levels that are not final
                 self.pm_paged = True
                 self.write("premarket_unavailable")
-                self.page("premarket-unavailable", "Options clone: pre-market levels unavailable",
-                          "The 04:00 to 09:30 range could not be read. No entries until it is.", 4)
+                self.page("premarket-unavailable", "Clone: pre-market levels unavailable",
+                          f"The 04:00 to 09:30 ET range could not be read; no entries until it is. {pg.et(now)}.", 4)
         if self.shadow is not None:                      # last: the control has managed and entered for this poll
             self.arms_guard("step", self.arms_step, now, bars, tapes)
         if self.book2 is not None:                       # the second book (DEC-0079), after the control and the first
@@ -1041,9 +1083,10 @@ class Runner:
             p.recorded = True
             self.store.save(p)
         if p.state == "unresolved":
-            self.page("lot-taken-by-hand", "Options clone: a lot was sold by hand",
-                      "The account holds less of one name than the clone bought. Booked as unresolved; the clone "
-                      "journal's trade_closed record and its plan file name it.", 4)
+            at = self.now()
+            self.page("lot-taken-by-hand", "Clone: a lot was sold by hand",
+                      f"{lots(p.own_qty or 1, p.side)} lot is no longer in the account; booked as unresolved, reason "
+                      f"hand. {pg.et(at)}.", 4)
         if self.shadow is not None:
             self.arms_guard("control-closed", self.arms_control_closed, p)
         if self.book2 is not None:
@@ -1071,11 +1114,12 @@ class Runner:
         self.write("verify_flat", flat=flat, own_open=sorted(own), held=sorted(held), unplanned=len(unplanned),
                    account_read=account is not None)
         if own:
-            self.page("not-flat", "Options clone NOT FLAT", f"{pg.count(len(own))} open at {pg.hhmm(now)}; retrying.", 5)
+            self.page("not-flat", "Clone NOT FLAT",
+                      f"{many(len(own), 'clone position')} open at {pg.et(now)}; retrying the exit.", 5)
         elif not flat:
-            self.page("not-flat-unplanned", "Options clone NOT FLAT: positions no plan holds",
-                      f"{pg.count(len(unplanned))} position(s) in the account at {pg.hhmm(now)} that no loaded plan "
-                      "holds, or the account could not be read. See docs/runbooks/options-clone.md.", 5)
+            self.page("not-flat-unplanned", "Clone NOT FLAT: position no plan holds",
+                      f"{many(len(unplanned), 'position')} in the account that no plan holds, or the account was "
+                      f"unreadable. See the options-clone runbook. {pg.et(now)}.", 5)
 
     def check_feed_fit(self) -> None:
         now = self.now()
@@ -1093,9 +1137,10 @@ class Runner:
         if why and "feed" not in self.off:
             self.off["feed"] = "feed-unfit"
             self.write("feed_unfit", why=why)
-            self.pager.once_per_day("options-clone:feed-unfit", "Options clone: feed unfit, entries off",
+            self.pager.once_per_day("options-clone:feed-unfit", "Clone: feed unfit, entries off",
                                     f"Median {pg.word(what, FEED_UNFIT, 'feed measure')} "
-                                    f"{pg.ratio(value, '.1f')}{'%' if what == 'entry slippage' else ' s'}.", 4)
+                                    f"{pg.ratio(value, '.1f')}{'%' if what == 'entry slippage' else ' s'}; entries off. "
+                                    f"{pg.et(now)}.", 4)
             self.publish()
 
     # ---- entries -----------------------------------------------------------------------------
@@ -1830,12 +1875,12 @@ def take_lease(pager: Any, exits_only: str | None) -> str | None:
         got = lease.Result(False, f"lease check failed ({e.__class__.__name__})")
     write("lease", held=got.ok, reason=got.reason)
     if got.ok:
-        pager.resolve(LEASE_PAGE, "Options clone: primary lease held", "The lease is held again.")
+        pager.resolve(LEASE_PAGE, "Clone: primary lease held",
+                      f"The lease is held again. {pg.et(dt.datetime.now(NEW_YORK))}.")
         return exits_only
-    pager.fire(LEASE_PAGE, "Options clone: no primary lease, entries off",
-               "The lease was not held; the session's journal (lease) says why. Exits are still managed. See the "
-               "backups and lease runbook.", 4)
-    write("page", key="lease", title="Options clone: no primary lease, entries off")   # the review lists the day's pages
+    pager.fire(LEASE_PAGE, "Clone: no primary lease, entries off",
+               f"Lease not held; exits still managed. The journal (lease) says why. {pg.et(dt.datetime.now(NEW_YORK))}.", 4)
+    write("page", key="lease", title="Clone: no primary lease, entries off")   # the review lists the day's pages
     return exits_only or "primary lease not held"            # the why stays in the journal, never a page or the site
 
 
@@ -1937,7 +1982,8 @@ def _run(day: dt.date, k: Any, cfg: dict[str, Any], lim: Limits, pager: Pager) -
                 write("broker_connect_failed", attempt=attempt + 1, error=e.__class__.__name__)
                 time.sleep(CONNECT_WAIT_S)
         if broker is None:
-            pager.fire(f"options-clone:broker:{day.isoformat()}", "Options clone could not connect", "Five tries failed.", 5)
+            pager.fire(f"options-clone:broker:{day.isoformat()}", "Clone could not connect",
+                       f"Five tries to reach the broker failed. {pg.et(dt.datetime.now(NEW_YORK))}.", 5)
             pager.close()
             return 2
         broker, exits_only = for_role(broker, "exits-only launch" if env("WT_EXITS_ONLY", "") == "1" else None)

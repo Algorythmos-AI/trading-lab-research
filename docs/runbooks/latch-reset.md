@@ -3,7 +3,7 @@
 **You'll see** one of these pages, and the desk takes no new entries:
 - "paper-s stopped by its stop rule (DEC-…)", priority 4 (Gap Hunter's stop rule, `runner_s.py`);
 - "Gap Hunter stopped: execution stop … (DEC-…)", priority 5 (an execution fault, `runner_s.py`);
-- "Options clone latched", priority 4 (a day, week or drawdown loss latch, `runner_o.py`).
+- "Clone latched: day loss" (or week, drawdown), priority 4 (a day, week or drawdown loss latch, `runner_o.py`).
 
 A latch survives restarts. Only the owner clears one, each desk with its own command, run on the GCP host as the
 `wt` user (`sudo -u wt make -C /home/wt/trading …`). See [safety.md](../operations/safety.md).
