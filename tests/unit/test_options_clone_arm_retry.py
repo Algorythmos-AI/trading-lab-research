@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_options_clone_session import at, events, run_until, world  # noqa: F401
+from test_options_clone_session import DAY, at, events, run_until, world  # noqa: F401
 
 from wt.brokers.base import TransportError
 from wt.live import runner_o
@@ -82,9 +82,9 @@ def test_still_failing_at_0958_pages_once_and_stops_trying(w):
     w["m"].now = at("09:25")
     assert r.arm() is False
     run_until(r, w["m"], w["b"], at("09:57", 50))
-    assert "options-clone:arm-broker" not in w["pages"]
+    assert f"options-clone:arm-broker:{DAY}" not in w["pages"]
     run_until(r, w["m"], w["b"], at("10:40"))
-    assert w["pages"].count("options-clone:arm-broker") == 1
+    assert w["pages"].count(f"options-clone:arm-broker:{DAY}") == 1
     (gave,) = events(w["rows"], "arm_retry")
     assert gave["gave_up"] and gave["still"] == ["broker"] and gave["tries"] == len(calls)
     assert max(calls) < "09:59"                                              # no try after the deadline
@@ -135,7 +135,7 @@ def test_an_unexpected_error_in_a_retry_gives_up_without_costing_the_poll(w):
     r.connect_at_arm = boom                                                  # type: ignore[method-assign]
     run_until(r, w["m"], w["b"], at("09:30"))                                # step() never raised
     assert events(w["rows"], "arm_retry_fault") == [{"event": "arm_retry_fault", "error": "RuntimeError"}]
-    assert r.arm_gave_up and "options-clone:arm-broker" in w["pages"]
+    assert r.arm_gave_up and f"options-clone:arm-broker:{DAY}" in w["pages"]
     assert r.off == {"broker": "broker unreachable at arm"}                  # entries stay off
 
 
@@ -144,7 +144,7 @@ def test_an_arm_after_0958_that_fails_pages_at_once_and_never_retries(w):
     calls = failing_reconcile(r, w, "10:31")
     w["m"].now = at("10:30")                                                 # a restart after the deadline
     assert r.arm() is False and r.arm_gave_up
-    assert w["pages"] == ["options-clone:arm-broker"]
+    assert w["pages"] == [f"options-clone:arm-broker:{DAY}"]
     run_until(r, w["m"], w["b"], at("10:40"))
     assert calls == ["10:30:00"] and r.off == {"broker": "broker unreachable at arm"}
 
@@ -163,6 +163,6 @@ def test_with_the_whole_broker_down_the_0958_page_still_goes_out(w):
     w["m"].now = at("09:25")
     assert r.arm() is False
     run_until(r, w["m"], w["b"], at("09:59"))
-    assert "options-clone:broker" in w["pages"] and "options-clone:arm-broker" in w["pages"]
+    assert f"options-clone:broker:{DAY}" in w["pages"] and f"options-clone:arm-broker:{DAY}" in w["pages"]
     (gave,) = events(w["rows"], "arm_retry")
     assert gave["gave_up"]

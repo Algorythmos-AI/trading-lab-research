@@ -1089,11 +1089,13 @@ class Recording:
         outer = self
 
         class _A(alerts_mod.Alerts):
-            def notify(self, title, message, priority=3, tags=()):
-                if "calendar." in message:                     # the slot's own page (the fixtures are a
-                    outer.got.append((title, message))         # morning's editions) is another key
+            def _send(self, path, msg):                        # every raised page passes here (12-09 outbox)
+                if path is not None:
+                    path.unlink(missing_ok=True)
+                if "calendar." in msg["message"]:              # the slot's own page (the fixtures are a
+                    outer.got.append((msg["title"], msg["message"]))   # morning's editions) is another key
                 return True
-        self.alerts = _A(root=root, topic="")
+        self.alerts = _A(root=root, topic="recording")
         self.got: list[tuple[str, str]] = []
 
 

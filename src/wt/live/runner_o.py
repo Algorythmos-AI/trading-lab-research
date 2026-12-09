@@ -361,8 +361,41 @@ class Runner:
         return [p for p in self.plans if p.date == self.session]
 
     def page(self, key: str, title: str, msg: str, prio: int = 4) -> None:
-        self.pager.fire(f"options-clone:{key}", title, msg, prio)
+        """A problem page, at most once per key per session. The key carries the session date: nothing resolves these
+        keys, and an undated key stayed firing for ever, so it never paged again on any later day."""
+        self.pager.fire(f"options-clone:{key}:{self.session}", title, msg, prio)
         self.write("page", key=key, title=title)
+
+    def entry_page(self, p: OptionPlan) -> None:
+        key = f"options-clone:entry-{p.trade_id}"
+        self.write("notice", key=f"{key}:{self.session}")      # the record first: the page points at the journal
+        self.pager.once_per_day(key, "Options clone entered",
+                                f"A paper {pg.word(p.side, SIDES, 'option')} entry filled. The clone journal's filled "
+                                "record and the plan file have the name, the setup and the level.", TRADE_PRIORITY,
+                                day=self.session)
+
+    def exit_page(self, p: OptionPlan) -> None:
+        key = f"options-clone:exit-{p.trade_id}"
+        rop = p.return_on_premium(self.fee)
+        self.write("notice", key=f"{key}:{self.session}")
+        self.pager.once_per_day(key, "Options clone exited",
+                                f"A paper {pg.word(p.side, SIDES, 'option')} position closed"
+                                + ("" if rop is None else f", {pg.ratio(rop, '+.0%')} on premium")
+                                + ". The clone journal's trade_closed record has the name and the reason.",
+                                TRADE_PRIORITY, day=self.session)
+
+    def catch_up_pages(self) -> None:
+        """After a restart: today's entry and exit pages that were never raised (the process stopped between the
+        fill or close and its page, or a fill was found by reconcile). A key raised before, delivered or still in the
+        spool, is never raised again. The primary only: a shadow's copied state must not page the primary's trades."""
+        if (self.exits_only or "").startswith("shadow host"):
+            return
+        for p in self.today():
+            if p.fill is not None and not self.pager.known(f"options-clone:entry-{p.trade_id}:{self.session}"):
+                self.entry_page(p)
+            if (p.state in ("closed", "unresolved") and p.recorded
+                    and not self.pager.known(f"options-clone:exit-{p.trade_id}:{self.session}")):
+                self.exit_page(p)
 
     def decision(self, rec: dict[str, Any]) -> None:
         p = self.state / "decisions" / f"{self.session}.jsonl"
@@ -893,9 +926,7 @@ class Runner:
         slip = None if not p.quoted_ask or p.fill is None else round((p.fill - p.quoted_ask) / p.quoted_ask * 100, 2)
         self.write("filled", trade_id=p.trade_id, symbol=p.symbol, setup=p.setup, side=p.side, fill=p.fill,
                    quoted_ask=p.quoted_ask, slippage_pct=slip)
-        self.pager.once_per_day(f"options-clone:entry-{p.trade_id}", "Options clone entered",
-                        f"A paper {pg.word(p.side, SIDES, 'option')} entry filled. The clone journal's filled "
-                        "record and the plan file have the name, the setup and the level.", 3)
+        self.entry_page(p)
         if self.shadow is not None and p.fill is not None:
             self.arms_guard("runner", self.arms_runner, p)
         if self.book2 is not None and p.fill is not None:
@@ -979,7 +1010,7 @@ class Runner:
         if p.trade_id not in self.paged_exit and (len(tries) >= 3 or now - tries[0] >= dt.timedelta(seconds=60)):
             self.paged_exit.add(p.trade_id)
             self.oms.note(p, "exit-failed-paged")
-            self.page("exit-failed", "Options clone: an exit has not filled",
+            self.page(f"exit-failed-{p.trade_id}", "Options clone: an exit has not filled",
                       f"A paper {pg.word(p.side, SIDES, 'option')} exit: {pg.count(len(tries))} tries since "
                       f"{pg.hhmm(tries[0])}. The clone's plan file names the position.", 4)
 
@@ -995,11 +1026,7 @@ class Runner:
             self.arms_guard("control-closed", self.arms_control_closed, p)
         if self.book2 is not None:
             self.arms2_guard("control-closed", self.arms2_control_closed, p)
-        rop = p.return_on_premium(self.fee)
-        self.pager.once_per_day(f"options-clone:exit-{p.trade_id}", "Options clone exited",
-                        f"A paper {pg.word(p.side, SIDES, 'option')} position closed"
-                        + ("" if rop is None else f", {pg.ratio(rop, '+.0%')} on premium")
-                        + ". The clone journal's trade_closed record has the name and the reason.", 3)
+        self.exit_page(p)
         if p.state == "closed" and (p.pnl(self.fee) or 0.0) < 0 and p.root in self.names:
             self.names[p.root].cooldown_until = self.now() + dt.timedelta(
                 minutes=float(self.cfg["day"]["name_cooldown_after_loss_min"]))
@@ -1791,6 +1818,36 @@ def take_lease(pager: Any, exits_only: str | None) -> str | None:
 
 
 ARMED_CHECK = "wt-paper-o-armed"
+# Trade pages are high (4), which ntfy shows as time-sensitive, so they reach the phone through a Focus or quiet hours
+# set to allow time-sensitive notifications (2026-12-08: O-1 reached ntfy at 04:06 Sydney and was not seen).
+TRADE_PRIORITY = 4
+PAGER_FLUSH_S = 10.0                    # on SIGTERM: time given to the pager's queue before the process ends
+
+
+def flush_on_sigterm(pager: Pager) -> Callable[[], None]:
+    """On SIGTERM (systemd stopping the unit, the job runner's deadline), give queued pages PAGER_FLUSH_S to go out,
+    then end exactly as before (default SIGTERM, exit 143 to the runner). Never raises, never unwinds the loop.
+    Returns a function that puts the previous handler back."""
+    import os
+    import signal
+    import threading
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def on_term(signum: int, frame: object) -> None:
+        try:
+            pager.close(PAGER_FLUSH_S)
+        finally:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, on_term)
+
+    def restore() -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)   # None: set outside Python
+
+    return restore
 
 
 def armed_no_session(day: dt.date) -> None:
@@ -1811,7 +1868,7 @@ def armed_no_session(day: dt.date) -> None:
 
 def run(day: dt.date | None = None) -> int:
     """The production session. Exits 0 on a day with no session; non-zero only when it could not run."""
-    from wt.brokers.alpaca_options_paper import AlpacaOptionsPaperBroker, keys
+    from wt.brokers.alpaca_options_paper import keys
     if env("MODE", "backtest") != "paper":
         raise SystemExit("runner_o refuses to start: MODE must be 'paper'")
     host_role()                         # before any broker is built: an unknown role never reaches one
@@ -1830,6 +1887,15 @@ def run(day: dt.date | None = None) -> int:
     cfg = load_yaml("options_clone.yaml")
     lim = Limits.from_risk(load_yaml("risk.yaml"))
     pager = Pager(Alerts() if str(cfg.get("alerts")) == "phone" else None)
+    restore = flush_on_sigterm(pager)
+    try:
+        return _run(day, k, cfg, lim, pager)
+    finally:
+        restore()
+
+
+def _run(day: dt.date, k: Any, cfg: dict[str, Any], lim: Limits, pager: Pager) -> int:
+    from wt.brokers.alpaca_options_paper import AlpacaOptionsPaperBroker
     with locks.job_lock(LOCK, wait_s=10.0) as got:
         if not got:
             print("another options clone runner holds the lock", file=sys.stderr)
@@ -1849,7 +1915,7 @@ def run(day: dt.date | None = None) -> int:
                 write("broker_connect_failed", attempt=attempt + 1, error=e.__class__.__name__)
                 time.sleep(CONNECT_WAIT_S)
         if broker is None:
-            pager.fire("options-clone:broker", "Options clone could not connect", "Five tries failed.", 5)
+            pager.fire(f"options-clone:broker:{day.isoformat()}", "Options clone could not connect", "Five tries failed.", 5)
             pager.close()
             return 2
         broker, exits_only = for_role(broker, "exits-only launch" if env("WT_EXITS_ONLY", "") == "1" else None)
@@ -1865,6 +1931,7 @@ def run(day: dt.date | None = None) -> int:
                    exits_only=exits_only,
                    publisher=clone_site.publisher_from_env())
         r.arm()
+        r.catch_up_pages()                # pages a restart would otherwise have lost
         poll = float(cfg["feeds"]["poll_s"])
         while not r.done():
             started = time.monotonic()

@@ -329,9 +329,11 @@ site(f"{RO}.arm::'plans-unreadable' | 'Options clone: plan files unreadable'", {
 site(f"{RO}.check_feed_fit::'options-clone:feed-unfit' | 'Options clone: feed unfit, entries off'",
      {"what": T, "value": N})
 site(f"{RO}.entries::p", {"p": p_obj()})
-site(f"{RO}.exit::'exit-failed' | 'Options clone: an exit has not filled'", {"p": p_obj(), "tries": [T, T]})
+site(f"{RO}.exit::f'exit-failed-{{p.trade_id}}' | 'Options clone: an exit has not filled'",
+     {"p": p_obj(), "tries": [T, T]})
 site(f"{RO}.finish::'lot-taken-by-hand' | 'Options clone: a lot was sold by hand'", {"p": p_obj()})
-site(f"{RO}.finish::f'options-clone:exit-{{p.trade_id}}' | 'Options clone exited'", {"p": p_obj(), "rop": N})
+site(f"{RO}.exit_page::key | 'Options clone exited'", {"p": p_obj(), "rop": N, "key": T})
+site(f"{RO}.catch_up_pages::p", {"p": p_obj()})
 site(f"{RO}.give_up_arm::'levels' | 'Options clone: no levels today'", {"e": E})
 site(f"{RO}.step::'broker unreachable for five minutes with a positi", {})
 site(f"{RO}.step::'broker' | 'Options clone: broker unreachable'", {})
@@ -342,7 +344,8 @@ site(f"{RO}.step::p | now", {"p": p_obj()})
 site(f"{RO}.verify::'not-flat' | 'Options clone NOT FLAT'", {"own": {T}, "now": T})
 site(f"{RO}.verify::'not-flat-unplanned' | 'Options clone NOT FLAT: positions no plan holds'",
      {"unplanned": [T], "now": T})
-site("src/wt/live/runner_o.py::run::'options-clone:broker' | 'Options clone could not connect'", {})
+site("src/wt/live/runner_o.py::_run::f'options-clone:broker:{day.isoformat()}' | 'Options clone could not connect'",
+     {"day": NS(isoformat=lambda: T)})
 site("src/wt/live/runner_o.py::take_lease::LEASE_PAGE | 'Options clone: no primary lease, entries off'", {})
 site("src/wt/live/runner_o.py::take_lease::LEASE_PAGE | 'Options clone: primary lease held'", {})
 site("src/wt/ops/backup.py::flag_chain::key | title", drive_flag_chain)
@@ -663,8 +666,8 @@ RECORDS = [
     ("src/wt/live/runner_s.py", "_session", "could not verify flat", "log('END_OF_DAY_NOT_FLAT', error="),
     ("src/wt/live/runner_o.py", "Runner.give_up_arm", "broker unreachable at arm",
      "pg.say(f'broker unreachable at arm"),
-    ("src/wt/live/runner_o.py", "Runner.on_fill", "Options clone entered", "self.write('filled'"),
-    ("src/wt/live/runner_o.py", "Runner.finish", "Options clone exited", "book(p"),
+    ("src/wt/live/runner_o.py", "Runner.entry_page", "Options clone entered", "self.write('notice'"),
+    ("src/wt/live/runner_o.py", "Runner.exit_page", "Options clone exited", "self.write('notice'"),
     ("src/wt/live/runner_o.py", "Runner.finish", "a lot was sold by hand", "book(p"),
     ("src/wt/live/runner_o.py", "Runner.exit", "an exit has not filled", "self.oms.note(p, 'exit-failed-paged')"),
     ("src/wt/live/runner_o.py", "Runner.check_feed_fit", "feed unfit", "self.write('feed_unfit'"),
