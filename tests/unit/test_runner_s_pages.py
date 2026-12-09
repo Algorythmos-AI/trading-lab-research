@@ -21,9 +21,10 @@ def no_symbol(rec: Rec) -> None:
 def test_a_trade_pages_when_it_fills_and_again_with_its_r_when_it_closes(gap):  # noqa: F811
     rec = Rec()
     b = session(tape_of(STOPPED), alerts=rec)
-    fired = rec.page("paper-s:position", "fire")
+    (key,) = [k for k in rec.keys("fire") if k.startswith("paper-s:position:")]
+    fired = rec.page(key, "fire")
     assert fired[2] == 3 and "in a trade" in fired[3]
-    closed = rec.page("paper-s:position", "resolve")
+    closed = rec.page(key, "resolve")
     assert "closed" in closed[3] and closed[4].startswith("Closed at -1.") and "R." in closed[4]
     no_symbol(rec)
     flat_and_clean(b)
@@ -33,7 +34,7 @@ def test_a_day_with_no_trade_sends_no_position_page(gap):  # noqa: F811
     from test_runner_s_gap import NO_ENTRY
     rec = Rec()
     session(tape_of(NO_ENTRY), alerts=rec)
-    assert "paper-s:position" not in rec.keys()
+    assert not [k for k in rec.keys() if k.startswith("paper-s:position")]
 
 
 def test_arming_with_entries_off_pages_once(gap):  # noqa: F811
@@ -94,3 +95,14 @@ def test_two_minutes_without_quotes_for_an_open_position_pages(gap, monkeypatch)
     assert any(r["event"] == "data_timeout" and r.get("what") == "quote" for r in j)
     assert rec.page("paper-s:data-timeout", "once_per_day")[2] == 4
     flat_and_clean(b)
+
+
+def test_each_trade_has_its_own_dated_position_key():
+    """A second entry while the first is open still pages, and a close never booked cannot silence the next session."""
+    day = runner_s.dt.date(2026, 12, 8)
+    a = runner_s.TradePlan(day.isoformat(), "S", "ABC", 10, 1.0, 1.0, 0.9, 1.2, attempt=1)
+    b = runner_s.TradePlan(day.isoformat(), "S", "XYZ", 10, 1.0, 1.0, 0.9, 1.2, attempt=1)
+    ka, kb = runner_s.position_key(a, day), runner_s.position_key(b, day)
+    assert ka != kb and ka.endswith(":2026-12-08") and ka.startswith("paper-s:position:")
+    assert "ABC" not in ka and ka == runner_s.position_key(a, day)            # stable across a restart
+    assert runner_s.position_key(a, runner_s.dt.date(2026, 12, 9)) != ka
