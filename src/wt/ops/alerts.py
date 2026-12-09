@@ -50,6 +50,8 @@ SPOOL_MAX_AGE = dt.timedelta(days=1)             # priority 1-3
 SPOOL_MAX_AGE_URGENT = dt.timedelta(days=7)      # priority 4-5: trading-critical, kept until delivered
 SPOOL_MAX_FILES = 200
 LATE_AFTER = dt.timedelta(minutes=2)
+INFLIGHT = ".inflight-"                          # a spool file claimed for delivery: <name>.json.inflight-<pid>
+INFLIGHT_STALE_S = 60                             # a claim older than this died with its process: put it back
 _MONEY = re.compile(r"(?:US|A|AU)?\$\s?-?[\d,]+(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:USD|AUD)\b", re.I)
 # Alpaca paper account ids (PA + alphanumerics) and any bare number of 10+ digits; 8-digit dates survive.
 _ACCOUNT = re.compile(r"\bPA[0-9A-Z]{6,}\b|\b\d{10,}\b")
@@ -346,53 +348,123 @@ class Alerts:
         return _send(msg, self.topic, self.server, 5.0 if left is None else min(5.0, left))
 
     # ---- delivery -------------------------------------------------------------------------------
-    def notify(self, title: str, message: str, priority: int = 3, tags: tuple[str, ...] = ()) -> bool:
-        """Send now (after flushing older spooled messages). Returns True when delivered."""
+    # Every page goes through the spool, which is its outbox: it is written before the network is tried, and a file
+    # leaves the spool only once ntfy took it. A process that dies between deciding to page and the POST therefore
+    # leaves a file the next flush (any job's) sends. A flusher claims a file by renaming it, so two processes never
+    # post the same file. Delivery is at least once: a POST that ntfy took but answered too late is sent again.
+    def _message(self, title: str, message: str, priority: int, tags: tuple[str, ...]) -> dict[str, Any]:
         title, message = render(title, message)
-        msg: dict[str, Any] = {"id": uuid.uuid4().hex, "at": _now().isoformat(), "title": title,
-               "message": message, "priority": max(1, min(5, int(priority))), "tags": list(tags)}
+        return {"id": uuid.uuid4().hex, "at": _now().isoformat(), "title": title, "message": message,
+                "priority": max(1, min(5, int(priority))), "tags": list(tags)}
+
+    def _outbox(self, msg: dict[str, Any]) -> Path | None:
+        """Put the page in the spool (None: alerts are off, or the disk refused it)."""
         if not self.topic:
-            return False                     # alerts are off; spooling would only grow without bound
-        self.flush()
-        if self._post(msg):
-            return True
+            return None                      # alerts are off; spooling would only grow without bound
         spool = self.root / "spool"
         try:
             spool.mkdir(parents=True, exist_ok=True)
             # nanosecond prefix keeps the flush order equal to the send order, even within one second
-            (spool / f"{time.time_ns():020d}-{msg['id']}.json").write_text(json.dumps(msg))
+            path = spool / f"{time.time_ns():020d}-{msg['id']}.json"
+            tmp = spool / f".{msg['id']}.tmp"
+            tmp.write_text(json.dumps(msg))
+            os.replace(tmp, path)            # a reader never sees half a file
             for old in sorted(spool.glob("*.json"))[:-SPOOL_MAX_FILES]:
                 old.unlink(missing_ok=True)
+            return path
         except OSError:
-            pass                             # a full disk must not turn an alert into a crash
+            return None                      # a full disk must not turn an alert into a crash
+
+    @staticmethod
+    def _claim(path: Path) -> Path | None:
+        """Take a spooled file for delivery (None: another process has it, or it is gone)."""
+        taken = path.with_name(f"{path.name}{INFLIGHT}{os.getpid()}")
+        try:
+            os.rename(path, taken)
+            os.utime(taken)                  # its age now says how long this delivery has been running
+            return taken
+        except OSError:
+            return None
+
+    @staticmethod
+    def _release(taken: Path) -> None:
+        """Put a file whose delivery failed back in the spool, in its place."""
+        try:
+            os.rename(taken, taken.with_name(taken.name.split(INFLIGHT)[0]))
+        except OSError:
+            pass
+
+    def _recover(self, spool: Path) -> None:
+        """Files a process claimed and never finished (it died mid-delivery) go back in the spool."""
+        for f in spool.glob(f"*.json{INFLIGHT}*"):
+            try:
+                if time.time() - f.stat().st_mtime > INFLIGHT_STALE_S:
+                    self._release(f)
+            except OSError:
+                pass
+
+    def _deliver(self, path: Path | None, msg: dict[str, Any]) -> bool:
+        """Send one page now. With its spool file: claim it, post, remove it only once ntfy took it."""
+        if path is None:
+            return self._post(msg) if self.topic else False      # the disk refused the spool: try the network once
+        taken = self._claim(path)
+        if taken is None:
+            return False                      # a concurrent flush took it and is delivering it
+        if self._post(msg):
+            taken.unlink(missing_ok=True)
+            return True
+        self._release(taken)
         return False
+
+    def notify(self, title: str, message: str, priority: int = 3, tags: tuple[str, ...] = ()) -> bool:
+        """Spool this page, then deliver the spool in order (see `_send`). True when this page has left the spool."""
+        msg = self._message(title, message, priority, tags)
+        if not self.topic:
+            return False
+        return self._send(self._outbox(msg), msg)
+
+    def _send(self, path: Path | None, msg: dict[str, Any]) -> bool:
+        """Deliver the spool oldest first, so this page (the newest) goes last and pages keep their order: an entry
+        is never read after its own exit. True when this page has left the spool (sent, or being sent by another
+        process's flush)."""
+        if path is None:
+            return self._deliver(None, msg)   # the spool cannot be written: send it straight away
+        self.flush()
+        return not path.exists()
 
     def flush(self) -> int:
         """Deliver spooled messages oldest first, dropping expired ones. Returns the number delivered."""
         spool = self.root / "spool"
         if not spool.exists() or not self.topic:
             return 0
+        self._recover(spool)
         sent = 0
         for f in sorted(spool.glob("*.json")):
             left = self._left()
             if left is not None and left < 1.0:
                 break                       # out of network time: the next job's flush sends the rest
+            taken = self._claim(f)
+            if taken is None:
+                continue                    # another process is delivering it
             try:
-                msg = json.loads(f.read_text())
+                msg = json.loads(taken.read_text())
                 raised = dt.datetime.fromisoformat(msg["at"])
                 age = _now() - raised
                 urgent = int(msg.get("priority", 3)) >= 4
             except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
-                f.unlink(missing_ok=True)
+                taken.unlink(missing_ok=True)
                 continue
             if age > (SPOOL_MAX_AGE_URGENT if urgent else SPOOL_MAX_AGE):
-                f.unlink(missing_ok=True)
+                taken.unlink(missing_ok=True)
+                say(f"alerts: a page expired undelivered after {age.total_seconds() / 3600:.0f} h "
+                    f"(priority {count(msg.get('priority'))})", err=True)
                 continue
             if age > LATE_AFTER:
                 msg = {**msg, "message": f"(delayed: raised {raised:%Y-%m-%d %H:%M} UTC) {msg['message']}"[:MESSAGE_MAX]}
             if not self._post(msg):
+                self._release(taken)
                 break                       # still offline: keep order, try again next time
-            f.unlink(missing_ok=True)
+            taken.unlink(missing_ok=True)
             sent += 1
         return sent
 
@@ -407,11 +479,14 @@ class Alerts:
                 state[key] = cur
                 _write_state(self.root, state)
                 return False
+            msg = self._message(title, message, priority, tags)
+            path = self._outbox(msg)        # in the spool before the claim: a crash after this still delivers
             state[key] = {"firing": True, "since": _now().isoformat(), "last_seen": _now().isoformat(),
                           "title": scrub(title)[:120]}
             _write_state(self.root, state)
             _history(self.root, key, "fired", title, priority)
-        self.notify(title, message, priority, tags)
+        if self.topic:
+            self._send(path, msg)
         return True
 
     def resolve(self, key: str, title: str, message: str, priority: int = 2) -> bool:
@@ -420,16 +495,23 @@ class Alerts:
             state = _read_state(self.root)
             if not (state.get(key) or {}).get("firing"):
                 return False
+            msg = self._message(title, message, priority, ("white_check_mark",))
+            path = self._outbox(msg)
             state[key] = {"firing": False, "resolved": _now().isoformat()}
             _write_state(self.root, state)
             _history(self.root, key, "resolved", title, priority)
-        self.notify(title, message, priority, ("white_check_mark",))
+        if self.topic:
+            self._send(path, msg)
         return True
 
     def once_per_day(self, key: str, title: str, message: str, priority: int = 3, day: str | None = None) -> bool:
         """At most one alert per ``key`` per calendar day (Sydney date by default)."""
         day = day or dt.datetime.now(dt.UTC).astimezone().date().isoformat()
         return self.fire(f"{key}:{day}", title, message, priority)
+
+    def known(self, key: str) -> bool:
+        """Whether ``key`` was ever fired (and not yet pruned): a restarted runner asks before paging it again."""
+        return key in _read_state(self.root)
 
     def firing(self) -> dict[str, Any]:
         """Keys currently firing (for the dashboard). A once-per-day key is an event of its day, and nothing ever
@@ -467,8 +549,17 @@ class Pager:
     def resolve(self, key: str, title: str, message: str) -> None:
         self._put("resolve", (key, title, message))
 
-    def once_per_day(self, key: str, title: str, message: str, priority: int = 3) -> None:
-        self._put("once_per_day", (key, title, message, priority))
+    def once_per_day(self, key: str, title: str, message: str, priority: int = 3, day: str | None = None) -> None:
+        self._put("once_per_day", (key, title, message, priority) + (() if day is None else (day,)))
+
+    def known(self, key: str) -> bool:
+        """Synchronous: whether ``key`` was fired before (True for a silent pager, so nothing is re-sent)."""
+        if self.alerts is None:
+            return True
+        try:
+            return bool(self.alerts.known(key))
+        except Exception:  # noqa: BLE001 — an unreadable state never causes a page
+            return True
 
     def _put(self, method: str, args: tuple[Any, ...]) -> None:
         if self._t is None:
@@ -485,14 +576,19 @@ class Pager:
                 return
             method, args = item
             try:
-                getattr(self.alerts, method)(*args)
-            except Exception:  # noqa: BLE001 — delivery must never take the pager thread down
-                pass
+                if method == "once_per_day" and len(args) == 5:
+                    self.alerts.once_per_day(*args[:4], day=args[4])      # by name: sinks differ in their positions
+                else:
+                    getattr(self.alerts, method)(*args)
+            except Exception as e:  # noqa: BLE001 — delivery must never take the pager thread down
+                say(f"alerts: the pager could not hand over a page ({e.__class__.__name__})", err=True)
 
     def close(self, timeout_s: float = 15.0) -> None:
         """Deliver what is queued, waiting at most ``timeout_s`` (called once, after the session)."""
         if self._t is None:
             return
+        if self.dropped:
+            say(f"alerts: the pager dropped {self.dropped} page(s) on a full queue", err=True)
         try:
             self._q.put(None, timeout=timeout_s)
         except queue.Full:
