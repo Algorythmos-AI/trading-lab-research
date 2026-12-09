@@ -241,6 +241,8 @@ site("scripts/forward_test.py::Context.ensure_pool::'forward:scan-failed' | 'For
      {"d": T, "e": E})
 site("scripts/forward_test.py::Context.ensure_pool::'forward:scan-thin' | 'Forward test: the scan looks thin'",
      {"d": T, "low": [T, (T, T, T), ("tier1", T, N), [T]]})
+site("scripts/options_clone_review.py::alert_check::'options-clone:alert-check' | 'Options clone: alert check failed'",
+     {"day": T, "entries": N, "exits": T, "entry_pages": N, "exit_pages": T, "unsent": N})
 site("scripts/premarket_routine.py::run::'routine:scan-failed' | 'Dry run: the scan had no data'",
      {"d": T, "hhmm": T, "failed": {"scan_failed": T}})
 site("scripts/premarket_routine.py::run::'routine:sip-fallback' | 'Dry run: no consolidated bars'", {"d": T, "hhmm": T})

@@ -8,13 +8,19 @@ Reads the clone's journal, the day's decision lines and its plan files; writes v
 prints a summary. The `quality` block is the trade-quality scorecard (wt.options.scorecard): a line per entry and the
 day's line, which tells a quiet day (every bar of the entry window has a decision line) from a day with gaps.
 Counts, statistics and R-like figures only. It never trades and never writes a verdict (options_clone_verdict.py).
+
+After the review is written, `alert_check` holds the session's clone trades (from the plan files) against the entry and
+exit pages raised for them, and pages once, in counts only, when one is missing or still waits in the spool. It runs
+behind its own guard: it can never change the review or the job's exit code.
 """
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import json
+import os
 import sys
+import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -23,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import yaml  # noqa: E402
 
 from wt.core.config import CONFIG_DIR, DATA_DIR, STATE_DIR  # noqa: E402
+from wt.ops import alerts  # noqa: E402
 from wt.options import levels as lv  # noqa: E402
 from wt.options import review, scorecard, session  # noqa: E402
 
@@ -96,6 +103,45 @@ def build(day: str, journal: Path = JOURNAL, state: Path = OPT, cfg: dict | None
     }
 
 
+CLOSED = ("closed", "unresolved")       # the states whose recorded trade owes an exit page (runner_o.catch_up_pages)
+CHECK_NET_S = 60.0                      # the most the check spends on the network: the job's limit is 10 minutes
+
+
+def alert_check(day: str, state: Path = OPT, root: Path | None = None) -> dict | None:
+    """The session's clone trades against the pages raised for them (None: a shadow host, which pages nothing).
+
+    A fill owes an entry page and a recorded close an exit page, keyed `options-clone:{entry,exit}-<trade id>:<day>`
+    as runner_o raises them. The plan file is the source, not the journal: a fill reconcile found at a restart writes
+    no filled row but still owes its page. The spool is flushed first; whatever is left in it was raised and not yet
+    taken by ntfy, so it counts as unsent."""
+    if os.environ.get("WT_ROLE", "primary") == "shadow":
+        return None                     # a shadow's copied state says nothing about the primary's pages
+    a = alerts.Alerts(root=root, send_until=time.monotonic() + CHECK_NET_S)
+    a.flush()
+    entries = exits = entry_pages = exit_pages = 0
+    for p in plans(state):
+        if p.get("date") != day:
+            continue
+        tid = p.get("trade_id")
+        if p.get("fill") is not None:
+            entries += 1
+            entry_pages += a.known(f"options-clone:entry-{tid}:{day}")
+        if p.get("state") in CLOSED and p.get("recorded"):
+            exits += 1
+            exit_pages += a.known(f"options-clone:exit-{tid}:{day}")
+    spool = a.root / "spool"
+    unsent = sum(1 for f in spool.iterdir() if ".json" in f.name) if spool.exists() else 0
+    paged = False
+    if entry_pages < entries or exit_pages < exits or unsent:
+        paged = a.once_per_day("options-clone:alert-check", "Options clone: alert check failed",
+                               f"{alerts.day(day)}: the clone made {alerts.count(entries)} entries and "
+                               f"{alerts.count(exits)} exits; {alerts.count(entry_pages)} entry and "
+                               f"{alerts.count(exit_pages)} exit pages were raised, and {alerts.count(unsent)} pages "
+                               "of any job still wait in the spool. The clone journal's notice rows say which.", 4, day=day)
+    return {"entries": entries, "exits": exits, "entry_pages": entry_pages, "exit_pages": exit_pages,
+            "unsent": unsent, "paged": paged}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", default=dt.datetime.now(ZoneInfo("America/New_York")).date().isoformat())
@@ -104,6 +150,14 @@ def main(argv: list[str] | None = None) -> int:
     out = OPT / "review" / f"{a.date}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(doc, indent=1))
+    try:
+        chk = alert_check(a.date)
+        if chk is not None:
+            print(f"alert check: {chk['entries']} entries and {chk['exits']} exits, {chk['entry_pages']} entry and "
+                  f"{chk['exit_pages']} exit pages raised, {chk['unsent']} unsent"
+                  + (", paged" if chk["paged"] else ""))
+    except Exception as e:  # noqa: BLE001 — the check reports on the alerts, it never costs the review
+        print(f"alert check: not run ({e.__class__.__name__})", file=sys.stderr)
     for name, n in sorted(doc["names"].items()):
         print(f"{name}: {n['bars']} bars, {n['setups']} setups, {n['entered']} entered, refused by {n['refused_by']}, "
               f"first refused by {n['refused_for']}")
