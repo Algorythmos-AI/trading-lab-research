@@ -274,10 +274,9 @@ class Context:
         cache.save()
         low = collapse(d, vars(st))
         if low:
-            say(f"{d}: the scan looks thin: {'; '.join(low)}")
-            page("forward:scan-thin", "Forward test: the scan looks thin", f"{day(d)}: {count(len(low))} of the "
-                 "scan's counts are far under their usual level (the forward log lists them). The session is "
-                 "recorded as normal; check the data feed.", 3)
+            say(f"{d}: the scan looks thin: {thin_text(low)}")
+            page("forward:scan-thin", "Forward test: the scan looks thin", f"{day(d)}: {thin_text(low)}. The session "
+                 "is recorded as normal; check the data feed (universe, snapshot) or the funnel's inputs (Tier 1).", 3)
 
     def close(self) -> None:
         if "spread_at" in self.__dict__:
@@ -335,6 +334,13 @@ def pool_stats(path: Path) -> dict:
 
 COLLAPSE_KEYS = ("universe", "snapshot_symbols")      # counts that barely move from day to day
 COLLAPSE_RATIO, COLLAPSE_MIN_DAYS, COLLAPSE_LOOKBACK = 0.5, 5, 10
+# Tier 1 usually holds one or two names, so a day with none is ordinary (3 of 24 sessions, 2026-11-04..12-08, every
+# upstream count normal): a page needs this many sessions in a row with none.
+TIER1_ZERO_RUN = 3
+THIN_WHAT = (*COLLAPSE_KEYS, "kept", "tier1")
+THIN_LABEL = {"universe": "universe", "snapshot_symbols": "snapshot", "kept": "names kept", "tier1": "Tier 1 names"}
+
+Thin = tuple[str, int, int]        # (what, today's count, its usual level: the median of the earlier pools)
 
 
 def tier1_count(path: Path) -> int | None:
@@ -348,26 +354,43 @@ def tier1_count(path: Path) -> int | None:
         return None
 
 
-def collapse(d: dt.date, stats: dict) -> list[str]:
+def collapse(d: dt.date, stats: dict) -> list[Thin]:
     """Which of the day's scan counts fell below half the median of the last sessions' pools (DEC-0024, 2.3), plus
-    a day that kept nothing, or put nothing in Tier 1, although the earlier days usually did. It only informs:
-    nothing is blocked. Quiet until five earlier pools exist."""
+    a day that kept nothing although the earlier days usually did, and a run of TIER1_ZERO_RUN sessions with nothing
+    in Tier 1 although Tier 1 usually holds a name. Each item is (what, today's count, its usual level). It only
+    informs: nothing is blocked. Quiet until five earlier pools exist."""
     earlier = sorted(p for p in POOL_DIR.glob("*.parquet") if p.stem < str(d))[-COLLAPSE_LOOKBACK:]
     paths = [(p, s) for p, s in ((p, pool_stats(p)) for p in earlier) if s and not scan_failure(s)]
     past = [s for _, s in paths]
-    out = []
+    out: list[Thin] = []
     if len(past) >= COLLAPSE_MIN_DAYS:
         for k in COLLAPSE_KEYS:
             med = float(np.median([s.get(k) or 0 for s in past]))
             if med > 0 and (stats.get(k) or 0) < COLLAPSE_RATIO * med:
-                out.append(f"{k} {stats.get(k) or 0} against a median of {med:.0f}")
-        if (stats.get("kept") or 0) == 0 and float(np.median([s.get("kept") or 0 for s in past])) > 0:
-            out.append("no name kept")
+                out.append((k, int(stats.get(k) or 0), round(med)))
+        kept_med = float(np.median([s.get("kept") or 0 for s in past]))
+        if (stats.get("kept") or 0) == 0 and kept_med > 0:
+            out.append(("kept", 0, round(kept_med)))
         elif (stats.get("kept") or 0) > 0 and tier1_count(POOL_DIR / f"{d}.parquet") == 0:
-            t1 = [n for n in (tier1_count(p) for p, _ in paths) if n is not None]
-            if len(t1) >= COLLAPSE_MIN_DAYS and float(np.median(t1)) > 0:
-                out.append("no name reached Tier 1")
+            t1 = {p: tier1_count(p) for p, _ in paths}
+            known = [n for n in t1.values() if n is not None]
+            run = [t1[p] for p, _ in paths[-(TIER1_ZERO_RUN - 1):]]
+            if (len(known) >= COLLAPSE_MIN_DAYS and float(np.median(known)) > 0
+                    and len(run) == TIER1_ZERO_RUN - 1 and all(n == 0 for n in run)):
+                out.append(("tier1", 0, round(float(np.median(known)))))
     return out
+
+
+def thin_text(items: list[Thin]) -> str:
+    """The thin items for the page and the log: each count by name with today's number and its usual level. Only
+    words from THIN_WHAT and whole numbers, so the public topic's guards hold."""
+    parts = []
+    for item in items:
+        what, n, usual = (tuple(item) + (None, None, None))[:3] if isinstance(item, tuple | list) else (None,) * 3
+        what = word(what, THIN_WHAT, "other")
+        run = f" for {count(TIER1_ZERO_RUN)} sessions in a row" if what == "tier1" else ""
+        parts.append(f"{THIN_LABEL.get(what, 'a scan count')} {count(n)}{run} vs usual {count(usual)}")
+    return "; ".join(parts)
 
 
 def page(key: str, title: str, message: str, priority: int) -> None:

@@ -103,8 +103,9 @@ def test_a_thin_scan_is_reported_and_still_recorded(env):
     env.state["stats"] = PoolStats(universe=4300, snapshot_symbols=300, kept=0)
     env.ensure()
     assert env.pages == [("forward:scan-thin", 3)] and (env.pool / f"{D}.parquet").exists()
-    assert ft.collapse(D, {"universe": 4300, "snapshot_symbols": 300, "kept": 0}) == [
-        "snapshot_symbols 300 against a median of 800", "no name kept"]
+    low = ft.collapse(D, {"universe": 4300, "snapshot_symbols": 300, "kept": 0})
+    assert low == [("snapshot_symbols", 300, 800), ("kept", 0, 30)]
+    assert ft.thin_text(low) == "snapshot 300 vs usual 800; names kept 0 vs usual 30"
     assert ft.collapse(D, {"universe": 4300, "snapshot_symbols": 790, "kept": 4}) == []        # an ordinary day
 
 
@@ -131,19 +132,28 @@ def test_a_unit_that_meets_a_failed_scan_records_an_error_and_no_marker(tmp_path
     assert not any(r.get("strategy_marker") and r["strategy"] in gg for r in rows)       # retried on the next run
 
 
-def test_a_day_with_names_kept_and_none_in_tier_1_is_reported(env, monkeypatch):
+def test_tier_1_pages_only_after_three_sessions_in_a_row_with_none(env, monkeypatch):
+    """2026-12-07 and 12-08 paged for one empty Tier 1 each, though Tier 1 usually holds one name and every upstream
+    count was normal: an empty Tier 1 is ordinary, a run of them is not."""
     for k in range(1, 7):
         save_pool(env.pool, D - dt.timedelta(days=k), universe=4300, snapshot_symbols=800, kept=30)
     save_pool(env.pool, D, universe=4300, snapshot_symbols=800, kept=12)
     today = {"universe": 4300, "snapshot_symbols": 800, "kept": 12}
     t1, real = {str(D): 0}, ft.tier1_count
     assert real(env.pool / f"{D}.parquet") == 0 and real(env.pool / "none.parquet") is None    # empty pool; no pool
-    monkeypatch.setattr(ft, "tier1_count", lambda path: t1.get(path.stem, 5))
-    assert ft.collapse(D, today) == ["no name reached Tier 1"]
+    monkeypatch.setattr(ft, "tier1_count", lambda path: t1.get(path.stem, 1))
+    assert ft.collapse(D, today) == []                                   # one empty day: ordinary
+    t1[str(D - dt.timedelta(days=1))] = 0
+    assert ft.collapse(D, today) == []                                   # two in a row: still ordinary
+    t1[str(D - dt.timedelta(days=2))] = 0
+    assert ft.collapse(D, today) == [("tier1", 0, 1)]                    # the third in a row pages
+    assert ft.thin_text(ft.collapse(D, today)) == "Tier 1 names 0 for 3 sessions in a row vs usual 1"
     t1[str(D)] = 2
     assert ft.collapse(D, today) == []                                   # an ordinary day
     t1[str(D)] = None
     assert ft.collapse(D, today) == []                                   # a pool that cannot be read is not an alert
     t1[str(D)] = 0
+    t1[str(D - dt.timedelta(days=1))] = None
+    assert ft.collapse(D, today) == []                                   # an unreadable day breaks the run
     monkeypatch.setattr(ft, "tier1_count", lambda path: 0)
     assert ft.collapse(D, today) == []                                   # Tier 1 is usually empty: nothing unusual

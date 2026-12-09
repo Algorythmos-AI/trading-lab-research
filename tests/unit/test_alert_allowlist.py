@@ -240,7 +240,7 @@ site("scripts/exp0037_replay.py::page_done::'exp0037:ran' | 'EXP-0037: the repla
 site("scripts/forward_test.py::Context.ensure_pool::'forward:scan-failed' | 'Forward test: the scan had no data'",
      {"d": T, "e": E})
 site("scripts/forward_test.py::Context.ensure_pool::'forward:scan-thin' | 'Forward test: the scan looks thin'",
-     {"d": T, "low": [T, T]})
+     {"d": T, "low": [T, (T, T, T), ("tier1", T, N), [T]]})
 site("scripts/premarket_routine.py::run::'routine:scan-failed' | 'Dry run: the scan had no data'",
      {"d": T, "hhmm": T, "failed": {"scan_failed": T}})
 site("scripts/premarket_routine.py::run::'routine:sip-fallback' | 'Dry run: no consolidated bars'", {"d": T, "hhmm": T})
