@@ -153,6 +153,7 @@ from wt.oms.multi import MultiOMS, MultiPlan
 from wt.oms.watched import WatchedOMS
 from wt.ops import alerts as page
 from wt.ops import locks
+from wt.ops import private_text as ptext
 from wt.ops.alerts import Alerts, Pager
 from wt.risk import execution_stops, stop_rule
 from wt.risk.pretrade import Context, PreTradeGuard, load_limits
@@ -548,6 +549,19 @@ class Store:
                 continue
             out.append(p)
         return out
+
+
+def private_page(pager: Any, broker: Any, kind: str, **fields: Any) -> dict[str, Any]:
+    """The full text for the private topic (owner waiver of 2026-12-09), only when the pager has one. Named fields
+    only; never raises."""
+    if not getattr(pager, "private_on", False):
+        return {}
+    try:
+        label = ptext.account_label(getattr(broker, "account_number", None))
+        build = ptext.gh_entry if kind == "entry" else ptext.gh_exit
+        return {"private": build(account=label, **fields)}
+    except Exception:  # noqa: BLE001 — the private text must never cost the public page
+        return {}
 
 
 def position_key(p: TradePlan, day: dt.date) -> str:
@@ -1124,7 +1138,9 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
         if p.origin == "entry":
             pager.fire(position_key(p, day), "Gap Hunter is in a trade",
                        "Its entry filled. Its stop rests at the broker, or under Gap Hunter v2 the runner watches it. "
-                       "The session's journal (entry_filled) has the trade.", 3)
+                       "The session's journal (entry_filled) has the trade.", 3,
+                       **private_page(pager, broker, "entry", symbol=p.symbol, qty=p.filled_qty, fill=p.avg_entry,
+                                      stop=p.stop, at=clock()))
         log("entry_filled", trade_id=p.trade_id, symbol=p.symbol, qty=p.filled_qty, price=p.avg_entry,
             nbbo=nbbo(p.symbol), **({"code": p.code} if isinstance(p, (GapPlan, MomPlan)) else {}),
             **({"rank": p.rank, "size": p.size, **mom_fill_facts(p, p.entry_id, "buy", p.wt.get("ask0"))}
@@ -1278,7 +1294,10 @@ def _session(day: dt.date, poll_s: float, broker: Any, rest: Any, clock: Callabl
                     pager.resolve(position_key(p, day), "Gap Hunter closed its trade",
                                   f"Closed at {page.ratio(r_mult, '+.2f')}R"
                                   f"{' (exit price estimated)' if estimated else ''}. The session's journal "
-                                  "(trade_closed) has the trade.")
+                                  "(trade_closed) has the trade.",
+                                  **private_page(pager, broker, "exit", symbol=p.symbol, qty=p.filled_qty,
+                                                 entry=entry, exit_px=px, r_mult=r_mult, reason=p.exit_reason,
+                                                 estimated=bool(estimated), at=clock()))
                 if attributed and trade_day == day:
                     x = -1.0 if r_mult is None or estimated else float(r_mult)
                     closed_n, realised = closed_n + 1, realised + x

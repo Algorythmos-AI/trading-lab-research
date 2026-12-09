@@ -98,6 +98,13 @@ outcomes; display only (it changes no pick, board state or checklist). The Optio
 only, never set against the other names (DEC-0047 section 8); its feed is on the Operations page. Its fixture's prices
 and dates are synthetic.
 
+The private trade topic (owner waiver of 2026-12-09) is the one place outside the owner's login where PRIVATE trade
+detail may go: a reserved, token-protected ntfy topic (`NTFY_PRIVATE_TOPIC`, `NTFY_PRIVATE_TOKEN`) that the clone's and
+Gap Hunter's entry and exit pages also go to in full: symbol, contract, side, quantity, fills, $ and % P&L, the account
+label (its last three characters only) and the New York time. Never a setup name, a level or anything RESTRICTED. The
+public topic keeps R and % only. The texts are built from named fields in `src/wt/ops/private_text.py`; the topic name,
+the token and the account label are never committed, and tests use synthetic values only.
+
 ## Layout
 
 ```
