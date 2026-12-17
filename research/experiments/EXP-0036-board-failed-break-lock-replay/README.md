@@ -26,6 +26,21 @@
   unchanged.
 - **Interim:** one states-only count of group sizes is allowed on or after 2026-12-17, written as a dated line here.
   It reads no outcome and changes nothing.
+- **Interim count, 2026-12-17 (New York, after the close).** States only; no outcome was read.
+  - The list so far: 24 sessions, 2026-11-12 through 2026-12-17, the owner-trade session excluded. That is 4,566
+    slots on SIP bars, with no record skipped.
+  - Engines: without the lock eaa2ab52 (`e-d6053c7fdd0a`), and with the lock 73007107 (`e-593cd517f8d5`, the lock
+    engine DEC-0065 counted with).
+  - Groups: kept 15, removed 44 (84 slots), removed after a slow failure 16 (fast 28), removed unseen 0, faults 0 (no
+    ENTER only with the lock).
+  - By half: of the removed, 30 failed by 13:00 and 14 after.
+  - Against `too_few`:
+    - HYP-0061: removed 44 against a need for 10, sessions 24 against 10. Kept 15 is short of 20.
+    - HYP-0068: slow-removed 16 against a need for 10. Kept 15 is short of 20.
+  - Before the count, the script reproduced DEC-0065's five-session figures exactly ("What has already been seen", item
+    3: 970 slots, 8 removed, 3 fast and 5 slow).
+  - The with-lock engine's commit for the run is still written under "Before the run". The counting script was
+    throwaway and is not committed. The bundle was deleted the same day.
 - **Secondary trial:** HYP-0068 (BOARD-LOCK-SLOW-FAILURE): the removed ENTERs whose lock a slow failure set (more than `FAIL_WITHIN_BARS` = 3 bars after the break) against the kept ones, with the removed ENTERs by half (by 13:00, or after) reported beside it. Seen first, with no outcome: the group sizes on the five logged sessions (DEC-0065, "What has already been seen").
 
 ## Before the run (to be filled in, in order)

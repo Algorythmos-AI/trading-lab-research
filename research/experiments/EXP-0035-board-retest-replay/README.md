@@ -21,6 +21,14 @@
   unchanged.
 - **Interim:** one states-only count of group sizes is allowed on or after 2026-12-17, written as a dated line here.
   It reads no outcome and changes nothing.
+- **Interim count, 2026-12-17 (New York, after the close).** States only; no outcome was read.
+  - The list so far: 24 sessions, 2026-11-12 through 2026-12-17, the owner-trade session excluded. That is 4,566
+    slots on SIP bars, with no record skipped.
+  - ENTERs: rule a (confirmed retest, eaa2ab52, `e-d6053c7fdd0a`) 59; rule b (0.1-daily-ATR touch, 8cd5ff0d,
+    `e-05b589ff4f1c`) 118.
+  - Against `too_few` (20 ENTERs per group, 10 sessions), both groups and the session count are already above it.
+  - Engine a's commit for the run is still written under "Before the run". The counting script was throwaway and is not
+    committed. The bundle was deleted the same day.
 
 ## Before the run (to be filled in, in order)
 
