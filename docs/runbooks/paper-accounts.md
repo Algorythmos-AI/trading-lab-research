@@ -1,5 +1,20 @@
 # Paper accounts
 
+> **Gap Hunter is paused, and its account (…JU0) now belongs to QuantDesk (owner's decision, 2026-12-23, Sydney).**
+>
+> - **Why:** QuantDesk (the `quantdesk-*` repos) needs a paper account of its own for its options paper period, and
+>   Alpaca allows three per login. It disarms on any position or order it did not send, so the two cannot share one.
+> - **Done at Alpaca, 2026-12-22 about 18:05 UTC, with no position and no open order:** new orders suspended
+>   (`suspend_trade`), options trading level 2, no shorting, margin multiplier 1.
+> - **Still the owner's to do on the host:** Gap Hunter's own kill switch,
+>   `sudo -u wt make -C /home/wt/trading kill DESK=s REASON="account lent to QuantDesk"`. The suspension is lifted
+>   for QuantDesk, so it does not replace the kill switch.
+> - **Do not** remove that kill switch, lift the suspension, change the account's settings or place an order in …JU0
+>   from this repo until the owner says Gap Hunter has an account again. An order Alpaca refuses in `paper-s` during
+>   the pause is expected, not a fault to fix.
+> - **Not affected:** the options clone (…3VG), market data (…Y7I) and every other job. No rule, record or experiment
+>   of Gap Hunter changed; sessions in the pause are missing data, not zero-trade sessions.
+
 The owner has **three** Alpaca paper accounts, under one login (Alpaca allows three paper accounts per login). There
 is no fourth, and there is no "QQQ account": QQQ and QQQM are tickers, not accounts. Accounts are named here as the
 owner named them in Alpaca, with the last three characters of the account number only (this repo is public).
@@ -8,7 +23,7 @@ owner named them in Alpaca, with the last three characters of the account number
 |---|---|---|---|---|
 | Robot B stocks (host) | …Y7I | `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` | the market-data jobs (routine, forward test, pipeline check, deploy gate), `options-live`'s market data (never its positions), research scripts, hand-run tools on the Mac | no job, since the QQQ rule was retired (DEC-0069) |
 | Clone options (host) | …3VG | `APCA_CLONE_KEY_ID` / `APCA_CLONE_SECRET_KEY` | the options clone (`paper-o`) | yes: the clone's option orders |
-| Gap Hunter | …JU0 | `APCA_S_KEY_ID` / `APCA_S_SECRET_KEY` | the stock desk, Gap Hunter (`paper-s`, `wt.live.runner_s`) | yes, for the rule in `S.switched_on`: HYP-0072 (DEC-0076, the rotation) since 2026-11-25, in place of HYP-0071 |
+| Gap Hunter (**paused, lent to QuantDesk: see the top**) | …JU0 | `APCA_S_KEY_ID` / `APCA_S_SECRET_KEY` | until 2026-12-22, the stock desk, Gap Hunter (`paper-s`, `wt.live.runner_s`) | yes, for the rule in `S.switched_on`: HYP-0072 (DEC-0076, the rotation) since 2026-11-25, in place of HYP-0071 |
 
 Where each pair lives (host checked 2026-11-25, read-only; Mac 2026-11-20):
 
