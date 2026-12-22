@@ -15,6 +15,16 @@
 > - **Not affected:** the options clone (…3VG), market data (…Y7I) and every other job. No rule, record or experiment
 >   of Gap Hunter changed; sessions in the pause are missing data, not zero-trade sessions.
 
+> **Market data (…Y7I): options trading level lowered from 3 to 2 (owner's decision, 2026-12-23, Sydney).**
+>
+> - **Done at Alpaca, 2026-12-22 about 20:21 UTC,** in the account's Configure page, and read back after a reload.
+>   Nothing else on the account changed: not its key pair, not its other settings.
+> - **Why:** QuantDesk repeats its broker stop test there on 2026-12-23, from 09:45 New York, and the answer must come
+>   from the same level as …JU0, which is 2. That test places a few small paper option orders in …Y7I.
+> - **Effect here:** none expected. The level limits which option orders the account may place, not market data, and
+>   no job of this repo places orders in …Y7I. Leave it at 2 until the owner says otherwise.
+> - Alpaca now shows this account as "Market data (host)"; the table below has its earlier name.
+
 The owner has **three** Alpaca paper accounts, under one login (Alpaca allows three paper accounts per login). There
 is no fourth, and there is no "QQQ account": QQQ and QQQM are tickers, not accounts. Accounts are named here as the
 owner named them in Alpaca, with the last three characters of the account number only (this repo is public).
