@@ -23,7 +23,7 @@
 >   from the same level as …JU0, which is 2. That test places a few small paper option orders in …Y7I.
 > - **Effect here:** none expected. The level limits which option orders the account may place, not market data, and
 >   no job of this repo places orders in …Y7I. Leave it at 2 until the owner says otherwise.
-> - Alpaca now shows this account as "Market data (host)"; the table below has its earlier name.
+> - Alpaca now shows this account as "Market data (host)", its name in the table below.
 
 The owner has **three** Alpaca paper accounts, under one login (Alpaca allows three paper accounts per login). There
 is no fourth, and there is no "QQQ account": QQQ and QQQM are tickers, not accounts. Accounts are named here as the
@@ -31,9 +31,9 @@ owner named them in Alpaca, with the last three characters of the account number
 
 | Alpaca name | Account | Key pair | Used by now | Places orders |
 |---|---|---|---|---|
-| Robot B stocks (host) | …Y7I | `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` | the market-data jobs (routine, forward test, pipeline check, deploy gate), `options-live`'s market data (never its positions), research scripts, hand-run tools on the Mac | no job, since the QQQ rule was retired (DEC-0069) |
-| Clone options (host) | …3VG | `APCA_CLONE_KEY_ID` / `APCA_CLONE_SECRET_KEY` | the options clone (`paper-o`) | yes: the clone's option orders |
-| Gap Hunter (**paused, lent to QuantDesk: see the top**) | …JU0 | `APCA_S_KEY_ID` / `APCA_S_SECRET_KEY` | until 2026-12-22, the stock desk, Gap Hunter (`paper-s`, `wt.live.runner_s`) | yes, for the rule in `S.switched_on`: HYP-0072 (DEC-0076, the rotation) since 2026-11-25, in place of HYP-0071 |
+| Market data (host) | …Y7I | `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` | the market-data jobs (routine, forward test, pipeline check, deploy gate), `options-live`'s market data (never its positions), research scripts, hand-run tools on the Mac | no job, since the QQQ rule was retired (DEC-0069) |
+| Lab options clone (host) | …3VG | `APCA_CLONE_KEY_ID` / `APCA_CLONE_SECRET_KEY` | the options clone (`paper-o`) | yes: the clone's option orders |
+| QuantDesk options trader (Gap Hunter's, **paused, lent to QuantDesk: see the top**) | …JU0 | `APCA_S_KEY_ID` / `APCA_S_SECRET_KEY` | until 2026-12-22, the stock desk, Gap Hunter (`paper-s`, `wt.live.runner_s`) | yes, for the rule in `S.switched_on`: HYP-0072 (DEC-0076, the rotation) since 2026-11-25, in place of HYP-0071 |
 
 Where each pair lives (host checked 2026-11-25, read-only; Mac 2026-11-20):
 
@@ -55,6 +55,11 @@ Where each pair lives (host checked 2026-11-25, read-only; Mac 2026-11-20):
   with it; the repo's journals and the forward ledger are the only record of them left.
 - …Y7I has held one AAPL share since 2026-04-16, bought by hand. The owner sold it on 2026-11-20 (one share at
   350.50, filled 10:02 UTC). Checked afterwards: all three accounts have no position and no open order.
+- **2026-12-23 (Sydney):** two accounts were renamed in Alpaca on the owner's instruction, so that each name says who
+  trades there: …JU0 from "Gap Hunter" to "QuantDesk options trader", and …3VG from "Clone options (host)" to "Lab
+  options clone (host)". …Y7I had already become "Market data (host)". Only the names changed: not a key pair, not a
+  setting. Older records and a few code comments and messages keep the earlier names. The last three characters are
+  what identify an account.
 
 ## Rules for agents
 

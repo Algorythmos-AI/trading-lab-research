@@ -16,7 +16,7 @@ sudo -u wt /usr/local/bin/wt-deploy 'rollback runtime-YYYYMMDD-N'
 1. Refuses unless the deploy gate is open: no gated job running, outside the trading window (07:00 New York to
    2 h after the close), and not within an hour of a gated job's start.
 2. Checks the brokers before it moves anything (`broker_cleanup_before_rollback`). It reads three paper accounts:
-   the `APCA_API_*` one ("Robot B stocks", where only strategy B's allowlist counts), Gap Hunter's (`APCA_S_*`) and
+   the `APCA_API_*` one ("Market data (host)", where only strategy B's allowlist counts), Gap Hunter's (`APCA_S_*`) and
    the clone's own (`APCA_CLONE_*`), where every position is the desk's. It refuses if any of them holds a position,
    or if a desk account can't be read, and then cancels nothing. Once all are flat it cancels this repo's resting
    orders (`wt-…` ids) on each. A checkout without a desk's key pair says so and skips that account: that desk can't

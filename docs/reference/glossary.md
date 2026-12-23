@@ -18,8 +18,9 @@ There is no "QQQ account": QQQ is a ticker ([paper-accounts.md](../runbooks/pape
 
 ## Accounts
 
-There are three Alpaca **paper** accounts: "Robot B stocks (host)" (`APCA_API_*`, market data only), "Clone options
-(host)" (`APCA_CLONE_*`) and "Gap Hunter" (`APCA_S_*`). See [paper-accounts.md](../runbooks/paper-accounts.md).
+There are three Alpaca **paper** accounts: "Market data (host)" (`APCA_API_*`, market data only), "Lab options
+clone (host)" (`APCA_CLONE_*`) and "QuantDesk options trader" (`APCA_S_*`, Gap Hunter's until 2026-12-22, now lent to
+QuantDesk). See [paper-accounts.md](../runbooks/paper-accounts.md).
 `APCA_OPTIONS_*` is a legacy pair: only `options-live` still reads it when set. The clone trades with
 `APCA_CLONE_*` alone and never falls back (`src/wt/brokers/alpaca_options_paper.py`).
 
