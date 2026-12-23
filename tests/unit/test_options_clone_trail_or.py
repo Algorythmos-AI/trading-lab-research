@@ -68,10 +68,10 @@ def test_the_parity_baseline_has_every_arm_off():
     assert set(ra["shadow2"]) == set(RAW["research_arms"]["shadow2"])
 
 
-def test_the_switches_are_off_and_the_controls_hash_and_windows_are_as_frozen():
+def test_or_reclaim_alone_is_off_and_the_controls_hash_and_windows_are_as_frozen():
     ra = RAW["research_arms"]
     assert ra["enabled"] is False
-    assert ra["shadow2"]["trail_next"] == {"enabled": False} and ra["shadow2"]["or_reclaim"] == {"enabled": False}
+    assert ra["shadow2"]["trail_next"] == {"enabled": True} and ra["shadow2"]["or_reclaim"] == {"enabled": False}
     assert runner_o.control_config_hash(RAW) == "47c51234229b2842"
     assert runner_o.exits_order_hash(RAW) == tnv.EXITS_ORDER
     assert runner_o.or_window_hash(RAW) == orv.OR_WINDOW
