@@ -5,6 +5,7 @@ took it, and claimed by a rename so two processes never post the same file. A ru
 entry and exit pages it never raised, and a SIGTERM gives the pager's queue time to go out."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import signal
@@ -65,6 +66,7 @@ def test_a_page_is_in_the_spool_before_the_network_and_leaves_it_once_sent(tmp_p
 
 def test_a_process_that_dies_after_deciding_to_page_still_pages_once(tmp_path, ntfy, monkeypatch):
     """The gap behind the 12-08 review: a runner gone between the state write and the POST lost the page for good."""
+    monkeypatch.setattr(alerts, "_now", lambda: dt.datetime(2026, 12, 8, 15, 0, tzinfo=dt.UTC))   # the key's day
     a = alerts.Alerts(root=tmp_path, topic="t")
     with monkeypatch.context() as m:
         m.setattr(alerts.Alerts, "_deliver", lambda self, path, msg: False)      # dies before the POST
