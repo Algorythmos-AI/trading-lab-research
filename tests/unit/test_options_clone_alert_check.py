@@ -1,6 +1,7 @@
 """The nightly check that every clone trade of the session raised its entry and exit pages (plan item 2)."""
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import json
 from pathlib import Path
@@ -17,6 +18,12 @@ CHECK = f"options-clone:alert-check:{DAY}"
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch):
     monkeypatch.delenv("NTFY_TOPIC", raising=False)          # never a real page from a test
+
+
+@pytest.fixture(autouse=True)
+def _on_the_session(monkeypatch):
+    """The clock is the session's evening, so the 14-day prune never drops this session's keys as the date ages."""
+    monkeypatch.setattr(alerts, "_now", lambda: dt.datetime.fromisoformat(f"{DAY}T22:00:00+00:00"))
 
 
 def script():
