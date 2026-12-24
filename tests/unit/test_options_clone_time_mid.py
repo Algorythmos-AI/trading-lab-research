@@ -58,12 +58,12 @@ def test_only_an_arm_switched_on_by_its_own_key_builds_the_book():
             shadow2.Book2("2026-10-19", [old], EX, FEE, at("15:10"))
 
 
-def test_the_repository_config_turns_on_time_mid_only_and_keeps_the_controls_hash():
+def test_the_repository_config_turns_on_time_mid_and_trail_next_only_and_keeps_the_controls_hash():
     ra = RAW["research_arms"]
     assert ra["enabled"] is False and ra["shadow2"] == {"time_mid": {"enabled": True},      # owner, 2026-12-09
-                                                        "trail_next": {"enabled": False},
+                                                        "trail_next": {"enabled": True},     # owner, 2026-12-24
                                                         "or_reclaim": {"enabled": False}}
-    assert shadow2.arms_on(ra["shadow2"]) == ("time_mid",)                   # read as on: True, not "true"
+    assert shadow2.arms_on(ra["shadow2"]) == ("time_mid", "trail_next")     # read as on: True, not "true"
     assert shadow2.arms_on(ra["shadow2"], (orr.ARM,)) == ()
     assert runner_o.control_config_hash(RAW) == "47c51234229b2842"          # the hash before the block was added
     assert runner_o.exits_order_hash(RAW) == tv.EXITS_ORDER                  # the window key frozen at acceptance
