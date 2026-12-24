@@ -17,10 +17,11 @@ research prose or secrets belong here (see "Data classes" in `AGENTS.md`).
 
 These went to `main` with no record written. The list comes from `git log origin/main --first-parent`, and each title
 from its pull request. It holds ids, dates and commits only. The release and hotfix pull requests themselves list
-what each one carried. Read 2026-12-23.
+what each one carried. Read 2026-12-24.
 
 | Merged (UTC) | Pull request | Kind | `main` after |
 |---|---|---|---|
+| 2026-12-24 | #859 | release | `1bd18354` |
 | 2026-12-23 | #853 | release | `b6f5d59e` |
 | 2026-12-20 | #848 | release | `9c2bdf59` |
 | 2026-12-09 | #845 | release | `73457f3b` |
