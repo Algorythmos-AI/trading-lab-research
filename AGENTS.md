@@ -12,10 +12,11 @@ specific to this repository. Where the two conflict, the org file's "Never" sect
    - The crypto desk is closed (DEC-0036) and its code (`wt.crypto`) was deleted (ADR 0005, addendum). If it ever
      returns, it books simulated fills on public market data only: no venue credentials, no private endpoint and no
      order route, and none may be added.
-   - **Three paper accounts, no more** (`docs/runbooks/paper-accounts.md`): "Robot B stocks (host)" (`APCA_API_*`,
-     market data, places no order), "Clone options (host)" (`APCA_CLONE_*`, the options clone) and "Gap Hunter"
-     (`APCA_S_*`, the stock desk). There is no "QQQ account": QQQ is a ticker. Never create, delete, rename or reset
-     an account, or generate a key pair; check which account a pair reaches, read-only, before relying on it.
+   - **Three paper accounts, no more** (`docs/runbooks/paper-accounts.md`): "Market data (host)" (`APCA_API_*`,
+     market data, no job places an order), "Lab options clone (host)" (`APCA_CLONE_*`, the options clone) and
+     "QuantDesk options trader" (`APCA_S_*`, lent to QuantDesk; the stock desk's until 2026-12-22). There is no "QQQ
+     account": QQQ is a ticker. Never create, delete, rename or reset an account, or generate a key pair; check which
+     account a pair reaches, read-only, before relying on it.
    - **Gap Hunter is paused since 2026-12-23 (owner's decision):** its paper account now belongs to QuantDesk. Never
      re-enable the desk, lift the pause or send an order to that account; details at the top of
      `docs/runbooks/paper-accounts.md`.
