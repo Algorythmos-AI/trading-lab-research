@@ -27,7 +27,7 @@ reads through a variable (for example a key pair chosen per desk) are listed her
 | `MODE` | `src/wt/core/safety.py`, the runners, `brokers/alpaca_read.py` | Unit (`wt.ops.jobs` sets it per job: `paper` for `paper-s` and `paper-o`, `backtest` otherwise) |
 | `LIVE_TRADING_ENABLED` | `src/wt/core/safety.py` (must be unset, empty, or `0`/`false`/`no`/`off`, any case; any other value refuses) | The owner alone. Never set on the host |
 | `APCA_API_BASE_URL` | `src/wt/core/safety.py` (must be the paper endpoint if set) | Normally unset |
-| `APCA_API_KEY_ID`, `APCA_API_SECRET_KEY` | Market-data jobs and tools (`brokers/alpaca_read.py`, `options/live.py`, `options/pipeline_check.py`, …): the "Robot B stocks" account, market data only | Host secrets, required; Mac |
+| `APCA_API_KEY_ID`, `APCA_API_SECRET_KEY` | Market-data jobs and tools (`brokers/alpaca_read.py`, `options/live.py`, `options/pipeline_check.py`, …): the "Market data (host)" account, market data only | Host secrets, required; Mac |
 | `APCA_CLONE_KEY_ID`, `APCA_CLONE_SECRET_KEY` | The options clone (`brokers/alpaca_options_paper.py`, `options/paper_site.py`), and the rollback's account check (`ops/deploy.py`); the lab's key prefix | Host secrets |
 | `APCA_S_KEY_ID`, `APCA_S_SECRET_KEY` | Gap Hunter (`live/runner_s.py`); `paper-s` is refused without them (`ops/jobs.py`); the rollback checks its account with them (`ops/deploy.py`) | Host secrets (set, checked 2026-11-25); Mac |
 | `APCA_OPTIONS_KEY_ID`, `APCA_OPTIONS_SECRET_KEY` | **Legacy.** Only `options/live.py`'s positions read, when set; the clone no longer falls back to it. [paper-accounts.md](../runbooks/paper-accounts.md) says the account was deleted | Host secrets (passed if present; not set, checked 2026-11-25) |
